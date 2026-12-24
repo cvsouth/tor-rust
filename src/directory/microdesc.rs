@@ -148,9 +148,9 @@ mod tests {
         let family = format!("${}", "A1".repeat(20));
         let items = format!(
             "a [2001:db8::1]:9001\nfamily {family} nick\nfamily-ids ed25519:one ed25519:two\np accept 80,443\n\
-             p6 reject 25\nid rsa1024 {}\nid ed25519 {}\n",
+             p6 reject 25\nid ed25519 {}\nid rsa1024 {}\n",
+            BASE64_NOPAD.encode(&[9; 32]),
             BASE64_NOPAD.encode(&[8; 20]),
-            BASE64_NOPAD.encode(&[9; 32])
         );
         // Those of older consensus methods have a key here that is no longer used.
         let old = text(7, &items).replacen('\n', &format!("\n{}", object("RSA PUBLIC KEY", &[1; 140])), 1);

@@ -195,6 +195,7 @@ mod tests {
     fn keeps_places_in_text() {
         assert!(matches!(text("größe\n".as_bytes()), Cow::Borrowed("größe\n")));
         assert_eq!(text(b""), "");
+        assert_eq!(text(b"a\xff"), "a?");
         assert_eq!(text(b"a\xffb\xe2\x82c\xc3\xa9\n\xff"), "a?b??cé\n?");
     }
 

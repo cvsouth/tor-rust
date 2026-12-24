@@ -153,7 +153,6 @@ async fn read_response(stream: &mut (impl AsyncRead + Unpin), max: usize) -> Res
         match read(stream, &mut body).await {
             Ok(0) if length == usize::MAX => break,
             Ok(0) => end = Err(Error::msg("the response has ended early")),
-            Err(err) if err.is::<TimedOut>() => return Err(err),
             Err(err) => end = Err(err),
             Ok(_) => continue,
         }

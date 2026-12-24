@@ -364,6 +364,14 @@ mod tests {
         assert!(cache.load_key_certs().is_empty(), "expired");
     }
 
+    /// It is the same as that of tor-go.
+    #[test]
+    fn default_directory() {
+        let home = std::env::home_dir().unwrap();
+        assert!(home.is_absolute());
+        assert_eq!(Cache::default_dir(), Some([&home, Path::new(".daphne"), Path::new("tor-cache")].iter().collect()));
+    }
+
     #[test]
     fn without_a_directory() {
         let cache = Cache::new(None);

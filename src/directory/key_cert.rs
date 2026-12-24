@@ -203,6 +203,9 @@ mod tests {
     /// Whoever could pass off a key as that of an authority could sign a consensus of their own.
     #[test]
     fn refuses_forged_certificates() {
+        let _clock = crate::internal::clock::fake::set(now());
+        assert_eq!(KeyCert::parse_all(REAL.as_bytes()).len(), 1);
+        assert!(GOOD.parse().is_ok() && KeyCert::parse_all(GOOD.text().as_bytes()).is_empty(), "no real authority");
         for (name, test) in [
             ("signed with another key", Test { certifier: 1, ..GOOD }),
             ("signing key of somebody else", Test { crosscertifier: 0, ..GOOD }),

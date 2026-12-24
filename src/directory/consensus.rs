@@ -412,6 +412,16 @@ mod tests {
             Consensus::verify(signed(items, 9), &certs_of(&mut |i| AUTHORITIES[i].rsa_id, 0)).is_err(),
             "not v3_ident"
         );
+
+        // Others can have certificates too, and sign.
+        let others = certs_of(&mut |i| AUTHORITIES[i].rsa_id, 0);
+        let hex = |id: [u8; 20]| HEXUPPER.encode(&id);
+        let rename = |text: String, authority: &super::super::Authority| {
+            text.replace(&hex(authority.v3_ident), &hex(authority.rsa_id))
+        };
+        let text = AUTHORITIES.iter().fold(String::from_utf8(signed(items, 9)).unwrap(), rename);
+        assert!(text.contains(&hex(AUTHORITIES[0].rsa_id)));
+        assert!(Consensus::verify(text.into(), &others).is_err(), "not authorities");
     }
 
     #[test]
@@ -519,7 +529,7 @@ mod tests {
         let day = 24 * 60;
         for (minutes, valid, reasonably_live) in [
             (0, true, true),
-            (-4, true, true),
+            (-5, true, true),
             (-6, false, true),
             (7, true, true),
             (9, false, true),
@@ -641,6 +651,14 @@ mod tests {
             let got = network(&weights, &relays).path_fraction();
             assert!((got - want).abs() < 1e-9, "{name}: {got}, want {want}");
         }
+
+        // Relays that are no good as exits do not stand in for the exit that is not known.
+        let mut network = network(&[], &[(GUARD, 5, true), (EXIT, 5, false), ("Exit BadExit", 5, true)]);
+        for (flags, policy) in [("", "accept 80,443"), (EXIT, "accept 80"), (EXIT, "accept 443"), (EXIT, "accept 22")] {
+            let microdesc = Microdesc { exit_policy: PortPolicy::parse(policy), ..Microdesc::default() };
+            network.relays.push(Relay { microdesc: Some(microdesc.into()), ..relay(50, flags) });
+        }
+        assert_eq!(network.path_fraction(), 0.0);
     }
 
     /// Relays that cannot be used at a position do not count for it, so it does not matter that

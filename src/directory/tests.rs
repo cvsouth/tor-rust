@@ -18,6 +18,7 @@ use crate::circuit::testing::{Relays, build};
 use crate::descriptor::testing::TestDescriptor;
 use crate::internal::rsa_key::testing::{private_key, public_der};
 use crate::link::testing::FakeRelay;
+use crate::stream::EndError;
 
 const SECOND: Duration = Duration::from_secs(1);
 const MINUTE: Duration = Duration::from_secs(60);
@@ -186,6 +187,41 @@ async fn early_end() {
         assert_eq!(result.as_ref().is_ok_and(|document| document == b"document"), works, "{name}: {result:?}");
         assert!(works || result.unwrap_err().to_string().contains("ended early"), "{name}");
     }
+}
+
+/// A server can have sent all of a compressed document and then leave the stream open.
+#[tokio::test(start_paused = true)]
+async fn compressed_document_without_an_end() {
+    let mut response =
+        GzEncoder::new(b"HTTP/1.0 200 OK\r\nContent-Encoding: gzip\r\n\r\n".to_vec(), Compression::default());
+    response.write_all(b"document").unwrap();
+    let response = response.finish().unwrap();
+    for (missing, works) in [(0, true), (1, false)] {
+        let piece = response[..response.len() - missing].to_vec();
+        let answer = move |_: &str| vec![(Duration::ZERO, piece.clone()), (60 * MINUTE, Vec::new())];
+        let (circuit, _) = directory(1, answer).await;
+        let result = fetch(&circuit, "/test", 100).await;
+        assert_eq!(result.is_ok(), works, "{result:?}");
+        assert!(works || result.unwrap_err().is::<TimedOut>());
+    }
+}
+
+/// If the server refuses the stream while the request is still being sent, the error says why.
+#[tokio::test(start_paused = true)]
+async fn refused_while_writing() {
+    let (setup, mut relays) = build(1).await;
+    let circuit = setup.finish();
+    let window = circuit.window().clone();
+    let taken = window.clone().try_acquire_many_owned(window.available_permits() as u32).unwrap();
+    let relay = async {
+        let stream = relays.next().await.message().stream;
+        relays.answer(relay_command::END, stream, &[EndError::NOT_DIRECTORY]);
+        relays
+    };
+    let (result, _relays) = tokio::join!(fetch(&circuit, "/test", 100), relay);
+    let err = result.unwrap_err();
+    assert_eq!(err.find::<EndError>().map(|end| end.reason), Some(EndError::NOT_DIRECTORY), "{err}");
+    drop(taken);
 }
 
 // Documents
@@ -369,7 +405,7 @@ async fn slow_microdescriptors() {
 async fn bridge(addr: &str, change: impl FnOnce(&mut TestDescriptor)) -> (Result<Relay>, TestDescriptor) {
     let bridge = FakeRelay::new().with_rsa_identity(0);
     let mut test = TestDescriptor::of(bridge.identity_key.clone());
-    test.items = "or-address [2001:db8::7]:9002\n".into();
+    test.items = format!("or-address [2001:db8::7]:9002\nfamily ${}\n", "0A".repeat(20));
     change(&mut test);
     let (link, from, to) = bridge.link_at(addr.parse().unwrap()).await;
     let mut relays = Relays::new(from, to);
@@ -396,6 +432,7 @@ async fn bridge_descriptor() {
         let info = relay.info().unwrap();
         assert_eq!((info.rsa_id, info.ed25519_id), (test.rsa_id(), Some(test.identity.verifying_key().to_bytes())));
         assert_eq!(info.ntor_key, test.ntor_key);
+        assert_eq!(relay.microdesc.as_ref().unwrap().family, [[0x0a; 20]]);
         assert!(!relay.allows_port(443), "nothing is known about that");
     }
 }
