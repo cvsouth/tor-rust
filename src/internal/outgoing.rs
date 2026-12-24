@@ -25,7 +25,8 @@ pub(crate) async fn tcp(addr: SocketAddr, limit: Duration) -> io::Result<TcpStre
     }
 }
 
-/// Connects to an address whatever [`replace`] says, which only that should do.
+/// Connects to an address whatever [`replace`] says. Only that should do so, and what connects to
+/// a program on this computer.
 pub(crate) async fn direct(addr: SocketAddr, limit: Duration) -> io::Result<TcpStream> {
     let stream = timeout(limit, TcpStream::connect(addr)).await.map_err(|_| io::ErrorKind::TimedOut)??;
     set_options(&stream)?;
@@ -141,6 +142,10 @@ mod tests {
     const HARMLESS: &[(&str, &[&str])] = &[
         // Sets an option of the connection that it gets, and writes to that.
         ("src/link/conn.rs", &["SockRef", "rustix::net"]),
+        // Connects to a program on this computer that the client has started.
+        ("src/pt/mod.rs", &["outgoing::direct"]),
+        // Starts that and ends it.
+        ("src/pt/process.rs", &["Command::new", "rustix::process"]),
     ];
 
     /// Files with tests only.
