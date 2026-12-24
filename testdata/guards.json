@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "guards": [
+    {
+      "identity": "65d27a48dfef406db8f5f437423bfa5f9c83d77b",
+      "sampled_on": "2026-06-05T17:01:59Z",
+      "used_on": "2026-06-01T15:34:24Z"
+    },
+    {
+      "identity": "23d9116b64d5b5a1b35726368ce785f22d22c5aa",
+      "sampled_on": "2026-06-09T19:45:24Z",
+      "unlisted_since": "2026-06-10T02:07:12Z"
+    },
+    {
+      "identity": "f31b2b6ef48dff580eca633d0a0cfb15adb7c3bd",
+      "sampled_on": "2026-06-10T12:00:01.12Z"
+    },
+    {
+      "identity": "cf7605ed1bc735f6c825554154627467e1cac9df",
+      "sampled_on": "2026-05-30T05:58:44Z"
+    }
+  ]
+}

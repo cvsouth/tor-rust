@@ -23,6 +23,7 @@ use std::time::Duration;
 
 pub use authorities::{AUTHORITIES, Authority};
 pub use cache::Cache;
+pub(crate) use cache::create_private;
 pub use consensus::Consensus;
 pub(crate) use consensus::{Position, Weights};
 pub use diff::BadDiff;
