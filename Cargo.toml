@@ -1,0 +1,68 @@
+[package]
+name = "tor-rust"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+description = "A Tor client, as a program with a SOCKS and HTTP proxy, and as a library"
+license = "MIT"
+repository = "https://github.com/cvsouth/tor-rust"
+readme = "README.md"
+publish = false
+
+[lib]
+name = "tor_rust"
+
+[dependencies]
+aes = { version = "0.9.4", features = ["zeroize"] }
+ctr = "0.10.1"
+curve25519-dalek = "5.1"
+data-encoding = "2.11"
+ed25519-dalek = "3.0"
+flate2 = "1.1.11"
+hkdf = "0.13"
+hmac = "0.13"
+jiff = { version = "1.1", features = ["serde"] }
+rand = "0.10.5"
+regex = "1.13"
+rsa = { version = "0.10", features = ["pkcs1v15"] }
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha1 = "0.11"
+sha2 = "0.11.3"
+sha3 = "0.12"
+shake = "0.1"
+socket2 = { version = "0.6.7", features = ["all"] }
+subtle = "2.6"
+thiserror = "2.0.24"
+tokio = { version = "1.55", features = ["io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }
+tokio-util = { version = "0.7.20", features = ["rt"] }
+tracing = { version = "0.1.45", default-features = false, features = ["std"] }
+x509-cert = { version = "0.3.2", default-features = false }
+x25519-dalek = { version = "3.0", features = ["getrandom", "static_secrets"] }
+zeroize = { version = "1.9", features = ["derive"] }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1.7", features = ["net", "process", "thread"] }
+
+[dev-dependencies]
+rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs"] }
+tempfile = "3.27"
+tokio = { version = "1.55", features = ["test-util"] }
+
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+unreachable_pub = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.release]
+lto = "thin"
+strip = "symbols"
+
+# The tests do a lot of cryptography.
+[profile.dev.package."*"]
+opt-level = 2
