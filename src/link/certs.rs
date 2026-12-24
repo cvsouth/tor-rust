@@ -3,11 +3,7 @@
 use std::collections::HashSet;
 
 use jiff::{SignedDuration, Timestamp};
-use rsa::pkcs1::{DecodeRsaPublicKey, EncodeRsaPublicKey};
-use rsa::traits::PublicKeyParts;
-use rsa::{Pkcs1v15Sign, PublicKey};
-use sha1::{Digest, Sha1};
-use sha2::Sha256;
+use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 use x509_cert::Certificate;
 use x509_cert::der::asn1::ObjectIdentifier;
@@ -15,6 +11,7 @@ use x509_cert::der::{Decode, Reader, SliceReader};
 
 use super::Relay;
 use crate::error::{Context, Error, Result, bail};
+use crate::internal::rsa_key::RsaKey;
 use crate::internal::torcert::Cert;
 
 /// The types of the certificates in a CERTS cell.
@@ -117,11 +114,11 @@ fn rsa_identity(certs: &Certs<'_>, ed25519: &[u8; 32], now: Timestamp) -> Result
     let cert = find(certs, cert_type::RSA_IDENTITY)
         .and_then(|cert| SelfSigned::parse(cert).ok())
         .ok_or(Error::msg("no readable certificate with an RSA identity"))?;
-    if cert.key.n().bit_width() != 1024 {
+    if cert.key.bits() != 1024 {
         bail!("the RSA identity is not a key with 1024 bits");
     }
     let digest = Sha256::digest(cert.signed);
-    if cert.key.verify(Pkcs1v15Sign::new::<Sha256>(), &digest, &cert.signature).is_err() {
+    if cert.key.verify_x509(&digest, &cert.signature).is_err() {
         bail!("the certificate with the RSA identity has a wrong signature");
     }
     if now + NOT_YET_VALID < cert.not_before || now - EXPIRED > cert.not_after {
@@ -129,15 +126,14 @@ fn rsa_identity(certs: &Certs<'_>, ed25519: &[u8; 32], now: Timestamp) -> Result
     }
     check_cross_cert(find(certs, cert_type::RSA_VOUCHES_FOR_ED25519).unwrap_or_default(), &cert.key, ed25519, now)
         .context("certificate from the RSA for the Ed25519 identity")?;
-    let key = cert.key.to_pkcs1_der().map_err(|_| Error::msg("the RSA identity cannot be encoded"))?;
-    Ok(Sha1::digest(key.as_bytes()).into())
+    Ok(cert.key.digest())
 }
 
 /// An X.509 certificate that the key in it has signed.
 struct SelfSigned<'a> {
     signed: &'a [u8],
     signature: Vec<u8>,
-    key: PublicKey,
+    key: RsaKey,
     not_before: Timestamp,
     not_after: Timestamp,
 }
@@ -161,7 +157,7 @@ impl SelfSigned<'_> {
         Ok(SelfSigned {
             signed,
             signature: parsed.signature().as_bytes().ok_or("bad signature")?.to_vec(),
-            key: PublicKey::from_pkcs1_der(key)?,
+            key: RsaKey::from_der(key)?,
             not_before: time(tbs.validity().not_before)?,
             not_after: time(tbs.validity().not_after)?,
         })
@@ -171,7 +167,7 @@ impl SelfSigned<'_> {
 /// Checks a certificate in which the RSA key vouches for an Ed25519 identity. It has that
 /// identity, the hour when it expires (4 bytes), and the length of the signature (1 byte) with
 /// the signature.
-fn check_cross_cert(cert: &[u8], key: &PublicKey, ed25519: &[u8; 32], now: Timestamp) -> Result<()> {
+fn check_cross_cert(cert: &[u8], key: &RsaKey, ed25519: &[u8; 32], now: Timestamp) -> Result<()> {
     let parts = cert.split_at_checked(32 + 4).and_then(|(signed, rest)| Some((signed, rest.split_first()?)));
     let Some((signed, (&len, signature))) = parts else {
         bail!("missing, or cut off");
@@ -188,11 +184,7 @@ fn check_cross_cert(cert: &[u8], key: &PublicKey, ed25519: &[u8; 32], now: Times
         bail!("it has expired");
     }
     let digest = Sha256::new().chain_update("Tor TLS RSA/Ed25519 cross-certificate").chain_update(signed).finalize();
-    // Tor leaves out the name of the hash.
-    if key.verify(Pkcs1v15Sign::new_unprefixed(), &digest, signature).is_err() {
-        bail!("it has a wrong signature");
-    }
-    Ok(())
+    key.verify(&digest, signature)
 }
 
 impl Relay {
@@ -224,11 +216,11 @@ impl Relay {
 
 #[cfg(test)]
 pub(super) mod testing {
-    use std::sync::LazyLock;
-
-    use rsa::PrivateKey;
+    use rsa::{Pkcs1v15Sign, PrivateKey};
+    use sha1::Sha1;
 
     use super::*;
+    use crate::internal::rsa_key::testing::{public_der, sign};
 
     /// Returns the payload of a CERTS cell.
     pub(crate) fn certs_payload(certs: &[(u8, Vec<u8>)]) -> Vec<u8> {
@@ -241,12 +233,8 @@ pub(super) mod testing {
         payload
     }
 
-    /// Two RSA keys, as it takes a while to make one.
-    pub(crate) static KEYS: LazyLock<[PrivateKey; 2]> =
-        LazyLock::new(|| [(); 2].map(|()| PrivateKey::new(&mut rand::rng(), 1024).unwrap()));
-
     pub(crate) fn rsa_id(key: &PrivateKey) -> [u8; 20] {
-        Sha1::digest(key.to_public_key().to_pkcs1_der().unwrap().as_bytes()).into()
+        Sha1::digest(public_der(key)).into()
     }
 
     fn der(tag: u8, parts: &[&[u8]]) -> Vec<u8> {
@@ -285,7 +273,7 @@ pub(super) mod testing {
         let mut cert = ed25519.to_vec();
         cert.extend(((expires.as_second() / 3600) as u32).to_be_bytes());
         let digest = Sha256::digest([context.as_bytes(), &cert].concat());
-        let signature = signer.sign(Pkcs1v15Sign::new_unprefixed(), &digest).unwrap();
+        let signature = sign(signer, &digest);
         cert.push(signature.len() as u8);
         cert.extend(signature);
         cert
@@ -301,6 +289,7 @@ mod tests {
 
     use super::testing::*;
     use super::*;
+    use crate::internal::rsa_key::testing::{private_key, public_der};
     use crate::internal::torcert::testing::{build, build_with_key};
 
     // The certificates for the RSA identity of a relay in a private test network, as C Tor
@@ -370,11 +359,10 @@ mod tests {
     fn rsa_identity_rules() {
         let now: Timestamp = "2026-06-07T08:09:10Z".parse().unwrap();
         let (ed25519, other_ed25519) = ([1; 32], [2; 32]);
-        let [key, other] = &*KEYS;
+        let (key, other) = (&private_key(0), &private_key(1));
         let long = PrivateKey::new(&mut rand::rng(), 1536).unwrap();
-        let public = |key: &PrivateKey| key.to_public_key().to_pkcs1_der().unwrap().as_bytes().to_vec();
         let identity =
-            |from: i64, until: i64| rsa_identity_cert(&public(key), key, now + from.hours(), now + until.hours());
+            |from: i64, until: i64| rsa_identity_cert(&public_der(key), key, now + from.hours(), now + until.hours());
         let signed_with =
             |key: &[u8], signer: &PrivateKey| rsa_identity_cert(key, signer, now - 24.hours(), now + 24.hours());
         let cross = |ed25519: &[u8; 32], hours: i64, context: &str, signer: &PrivateKey| {
@@ -398,11 +386,11 @@ mod tests {
             ("clock behind by more", identity(31 * 24, 99 * 24), good7.clone(), false),
             ("no RSA identity", none(), good7.clone(), false),
             ("unreadable RSA identity", good2[..good2.len() - 1].to_vec(), good7.clone(), false),
-            ("RSA identity signed with other key", signed_with(&public(key), other), good7.clone(), false),
+            ("RSA identity signed with other key", signed_with(&public_der(key), other), good7.clone(), false),
             ("RSA identity with changed signature", changed(&good2, good2.len() - 1, 1), good7.clone(), false),
             (
                 "identity with 1536 bits",
-                signed_with(&public(&long), &long),
+                signed_with(&public_der(&long), &long),
                 cross(&ed25519, 24, CROSS_CERT_CONTEXT, &long),
                 false,
             ),

@@ -1,12 +1,10 @@
 use data_encoding::HEXLOWER;
-use jiff::ToSpan;
 use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
 use tokio::io::{AsyncReadExt, DuplexStream, duplex};
 use tokio::task::JoinSet;
 use tokio_util::task::AbortOnDropHandle;
 
-use super::certs::testing::{CROSS_CERT_CONTEXT, KEYS, cross_cert, rsa_id, rsa_identity_cert};
 use super::testing::*;
 use super::*;
 use crate::cell::testing::var_cell;
@@ -218,13 +216,8 @@ fn netinfo_cell() {
 /// the relay does not learn that the client is one.
 #[tokio::test(start_paused = true)]
 async fn checks_identity() {
-    let [key, _] = &*KEYS;
-    let mut relay = FakeRelay::new();
-    let (now, rsa_known) = (clock::now(), rsa_id(key));
-    let public = rsa::pkcs1::EncodeRsaPublicKey::to_pkcs1_der(&key.to_public_key()).unwrap();
-    relay.certs.push((2, rsa_identity_cert(public.as_bytes(), key, now - 1.hour(), now + 1.hour())));
-    relay.certs.push((7, cross_cert(&relay.identity, now + 2.hours(), CROSS_CERT_CONTEXT, key)));
-    relay.build_cells();
+    let relay = FakeRelay::new().with_rsa_identity(0);
+    let rsa_known = relay.rsa_id.unwrap();
     let only_ed25519 = FakeRelay::new();
     let mut other = rsa_known;
     other[19] ^= 1;

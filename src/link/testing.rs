@@ -1,6 +1,7 @@
 //! A relay for tests, as far as links are concerned.
 
 use std::io;
+use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -21,12 +22,13 @@ use tokio_rustls::TlsAcceptor;
 use tokio_rustls::server::TlsStream;
 use tokio_util::sync::{CancellationToken, WaitForCancellationFutureOwned};
 
-use super::certs::testing::certs_payload;
+use super::certs::testing::{CROSS_CERT_CONTEXT, certs_payload, cross_cert, rsa_id, rsa_identity_cert};
 use super::{Io, Link, Links, Options, Relay, Share};
 use crate::cell::testing::var_cell;
 use crate::cell::{self, Cell};
 use crate::error::Result;
 use crate::internal::BoxFuture;
+use crate::internal::rsa_key::testing::{private_key, public_der};
 use crate::internal::torcert::testing::{build, build_with_key};
 
 pub(crate) const ADDR: &str = "192.0.2.1:443";
@@ -34,6 +36,9 @@ pub(crate) const ADDR: &str = "192.0.2.1:443";
 /// What a relay needs for its side of the handshake.
 pub(crate) struct FakeRelay {
     pub(crate) identity: [u8; 32],
+    pub(crate) identity_key: SigningKey,
+    /// The RSA identity, if it proves one.
+    pub(crate) rsa_id: Option<[u8; 20]>,
     pub(crate) tls: TlsAcceptor,
     /// The certificates in its CERTS cell.
     pub(super) certs: Vec<(u8, Vec<u8>)>,
@@ -62,15 +67,28 @@ impl FakeRelay {
         let tls_hash = Sha256::digest(cert).into();
         let mut relay = FakeRelay {
             identity: identity.verifying_key().to_bytes(),
+            rsa_id: None,
             tls: TlsAcceptor::from(Arc::new(config)),
             certs: vec![
                 (4, build_with_key(4, 1, signing.verifying_key().as_bytes(), expires, &identity)),
                 (5, build(5, 3, &tls_hash, expires, &[], &signing)),
             ],
             cells: Vec::new(),
+            identity_key: identity,
         };
         relay.build_cells();
         relay
+    }
+
+    /// Has the relay prove an RSA identity too, that of [`private_key`] with this number.
+    pub(crate) fn with_rsa_identity(mut self, number: usize) -> FakeRelay {
+        let key = private_key(number);
+        let now = Timestamp::now();
+        self.rsa_id = Some(rsa_id(&key));
+        self.certs.push((2, rsa_identity_cert(&public_der(&key), &key, now - 1.hour(), now + 1.hour())));
+        self.certs.push((7, cross_cert(&self.identity, now + 2.hours(), CROSS_CERT_CONTEXT, &key)));
+        self.build_cells();
+        self
     }
 
     /// Puts its certificates into the cells.
@@ -105,22 +123,27 @@ impl FakeRelay {
 
     /// Returns a link to this relay, and the relay's end of it.
     pub(crate) async fn link(&self) -> (Link, RelayReader, RelayWriter) {
-        self.link_with(Options::default()).await
+        self.link_with(ADDR.parse().unwrap(), Options::default()).await
+    }
+
+    /// Returns the same for a relay at another address.
+    pub(crate) async fn link_at(&self, addr: SocketAddr) -> (Link, RelayReader, RelayWriter) {
+        self.link_with(addr, Options::default()).await
     }
 
     /// Returns the same for a link that notices when nothing arrives any more.
     pub(crate) async fn watched_link(&self) -> (Link, RelayReader, RelayWriter) {
-        self.link_with(Options { watch: Some(Box::new(|| {})), ..Options::default() }).await
+        self.link_with(ADDR.parse().unwrap(), Options { watch: Some(Box::new(|| {})), ..Options::default() }).await
     }
 
-    async fn link_with(&self, options: Options) -> (Link, RelayReader, RelayWriter) {
+    async fn link_with(&self, addr: SocketAddr, options: Options) -> (Link, RelayReader, RelayWriter) {
         let (client, relay) = duplex(64 << 10);
         let client = Mutex::new(Some(client));
         let dial = move |_| -> BoxFuture<io::Result<Box<dyn Io>>> {
             let client = client.lock().unwrap().take().unwrap();
             Box::pin(async { Ok(Box::new(client) as Box<dyn Io>) })
         };
-        let want = self.relay();
+        let want = Relay { addr, ..self.relay() };
         let (link, accepted) = tokio::join!(Link::open(&want, &dial, options), self.accept(relay));
         let (from, to, _) = accepted.unwrap();
         (link.unwrap(), from, to)

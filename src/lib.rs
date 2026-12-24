@@ -1,8 +1,10 @@
 //! A Tor client. See the [guide](https://github.com/cvsouth/tor-rust/blob/main/docs/guide.md).
 
+pub mod bridge;
 mod cell;
 pub mod circuit;
 pub mod descriptor;
+pub mod directory;
 mod error;
 mod internal;
 pub mod link;

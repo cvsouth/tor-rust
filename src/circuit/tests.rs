@@ -722,7 +722,7 @@ async fn stream_ids() {
     assert_eq!((first.id, rest[0], rest[1]), (u16::MAX - 1, u16::MAX, 1), "0 is no ID");
     let mut unique: HashSet<_> = rest.iter().copied().collect();
     unique.insert(first.id);
-    assert_eq!(unique.len(), u16::MAX.into());
+    assert_eq!(unique.len(), usize::from(u16::MAX));
     assert!(circuit.open_stream().is_err(), "all are in use");
     circuit.close_stream(777, &[1]);
     assert_eq!(circuit.open_stream().unwrap().id, 777);

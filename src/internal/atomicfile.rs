@@ -16,7 +16,7 @@ pub(crate) fn write(path: &Path, data: &[u8]) -> io::Result<()> {
     write_with(path, data, |temp, path| fs::rename(temp, path))
 }
 
-/// Like [`write`], but never replaces a file: if there is one at `path`, the error is
+/// Like [`write()`], but never replaces a file: if there is one at `path`, the error is
 /// [`io::ErrorKind::AlreadyExists`]. So only one of several programs that do this at the same
 /// time succeeds.
 pub(crate) fn create(path: &Path, data: &[u8]) -> io::Result<()> {
