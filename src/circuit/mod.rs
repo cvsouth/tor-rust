@@ -24,6 +24,7 @@ use tracing::{debug, warn};
 
 pub(crate) use crypto::ServiceKeys;
 pub use relay::MAX_DATA_LEN;
+pub(crate) use setup::link_specifiers;
 pub use setup::{CREATE_TIMEOUT, Setup};
 
 use crate::cell::{self, Cell};

@@ -5,10 +5,11 @@ use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::{EndError, Stream, names_onion_service};
+use super::{EndError, Stream};
 use crate::circuit::Circuit;
 use crate::circuit::relay;
 use crate::error::{Context as _, Error, Result, bail};
+use crate::onion::is_onion_address;
 
 /// DNS has no answer, as far as the relay knows. If the relay only failed to look it up, the
 /// error is another one.
@@ -70,7 +71,7 @@ async fn lookup(circuit: &Arc<Circuit>, name: &str, limit: Duration) -> Result<A
     if name.contains('\0') {
         bail!("name contains a NUL");
     }
-    if names_onion_service(name) {
+    if is_onion_address(name) {
         bail!(".onion names have no address, and an exit relay must not learn them");
     }
     let body = [name.as_bytes(), &[0]].concat();

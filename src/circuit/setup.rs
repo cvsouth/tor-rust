@@ -299,7 +299,7 @@ pub(super) fn kdf_tor(secret: &[u8]) -> Zeroizing<Vec<u8>> {
 
 /// Returns the link specifiers of EXTEND2, with their number. They and their order are those of
 /// a C Tor client. That includes no IPv6 address: only relays send one.
-pub(super) fn link_specifiers(relay: &RelayInfo, by_ed25519_id: bool) -> Vec<u8> {
+pub(crate) fn link_specifiers(relay: &RelayInfo, by_ed25519_id: bool) -> Vec<u8> {
     let ed25519_id = relay.ed25519_id.filter(|_| by_ed25519_id);
     let mut body = vec![2 + u8::from(ed25519_id.is_some())];
     body.extend([0, 6]); // IPv4 address and port

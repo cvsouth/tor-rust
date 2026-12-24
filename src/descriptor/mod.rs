@@ -146,7 +146,7 @@ fn verify_family(item: &Item<'_>, ed25519_id: &[u8; 32], now: Timestamp) -> Resu
 }
 
 /// Checks the certificate in an item. Returns the key that signed it, and the one it is for.
-fn verify_cert(item: &Item<'_>, label: &str, cert_type: u8, now: Timestamp) -> Result<([u8; 32], [u8; 32])> {
+pub(crate) fn verify_cert(item: &Item<'_>, label: &str, cert_type: u8, now: Timestamp) -> Result<([u8; 32], [u8; 32])> {
     let der = item.object(label)?;
     let keyword = || item.keyword.to_string();
     let cert = Cert::parse(&der).with_context(keyword)?;

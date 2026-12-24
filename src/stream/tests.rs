@@ -103,9 +103,6 @@ async fn refuses_onion_names() {
         assert!(resolve(&circuit, target, BEGIN_TIMEOUT).await.is_err(), "{target:?}");
     }
     relays.expect_nothing().await;
-    for target in ["name.onion.example:80", "onion:80", "myonion:80", "[2001:db8::1]:80", "192.0.2.1:80", ":80"] {
-        assert!(!names_onion_service(target), "{target:?}");
-    }
 }
 
 /// The error has the reason if the relay refuses, and says so if nothing came back. In any other

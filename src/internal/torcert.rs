@@ -91,7 +91,7 @@ fn take<const N: usize>(from: &mut &[u8]) -> Option<[u8; N]> {
 
 #[cfg(test)]
 pub(crate) mod testing {
-    use ed25519_dalek::{Signer, SigningKey};
+    use ed25519_dalek::{Signature, Signer, SigningKey};
     use jiff::Timestamp;
 
     /// An extension: its type, its flags and what is in it.
@@ -104,7 +104,7 @@ pub(crate) mod testing {
         certified: &[u8; 32],
         expires: Timestamp,
         extensions: &[Extension<'_>],
-        signer: &SigningKey,
+        signer: &impl Signer<Signature>,
     ) -> Vec<u8> {
         let mut cert = vec![1, cert_type];
         cert.extend(((expires.as_second() / 3600) as u32).to_be_bytes());
@@ -130,7 +130,7 @@ pub(crate) mod testing {
         build(cert_type, key_type, certified, expires, &[(4, 0, signer.verifying_key().as_bytes())], signer)
     }
 
-    pub(super) fn sign(mut cert: Vec<u8>, signer: &SigningKey) -> Vec<u8> {
+    pub(super) fn sign(mut cert: Vec<u8>, signer: &impl Signer<Signature>) -> Vec<u8> {
         cert.extend(signer.sign(&cert).to_bytes());
         cert
     }

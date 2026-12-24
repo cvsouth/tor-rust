@@ -23,6 +23,7 @@ use crate::circuit::relay::{self, RelayCell};
 use crate::circuit::{Circuit, MAX_DATA_LEN, NoAnswer, STREAM_SENDME_EVERY, StreamWindow};
 use crate::error::{Context as _, Error, Result, bail, into_error};
 use crate::link::{BulkWaiter, Sent, Silent};
+use crate::onion::is_onion_address;
 
 /// How long to wait for the relay to open a stream or to resolve a name, if there is no reason
 /// for another limit.
@@ -171,7 +172,7 @@ impl Stream {
         if target.contains('\0') {
             bail!("target contains a NUL"); // The relay would only read up to it
         }
-        if names_onion_service(target) {
+        if is_onion_address(target) {
             bail!("target is a .onion name, which an exit relay must not learn");
         }
         let flags = begin_flags(circuit, target);
@@ -454,12 +455,4 @@ fn begin_flags(circuit: &Circuit, target: &str) -> u32 {
         flags |= IPV6_OK;
     }
     flags
-}
-
-/// Reports whether there is a .onion name in the target. An exit may stop reading at any
-/// character that cannot be in a host name, so what follows a .onion name does not hide it.
-fn names_onion_service(target: &str) -> bool {
-    target
-        .split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')))
-        .any(|name| name.trim_end_matches('.').to_ascii_lowercase().ends_with(".onion"))
 }
