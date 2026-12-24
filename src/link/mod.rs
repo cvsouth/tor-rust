@@ -2,6 +2,7 @@
 //! for connections to entry guards: it shares the connection between circuits. Every link
 //! makes sure of the relay's identity.
 
+mod bulk;
 mod certs;
 mod conn;
 mod links;
@@ -26,11 +27,12 @@ use std::task::{Context, Poll, ready};
 use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, split};
-use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot};
 use tokio::time::{Instant, sleep, timeout};
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, warn};
 
+pub(crate) use bulk::{Bulk, BulkPermit, BulkWaiter};
 pub use conn::Io;
 pub use links::{Links, Share};
 
@@ -129,7 +131,7 @@ pub(crate) struct Channel {
     queue: mpsc::UnboundedSender<Request>,
     /// How many requests are in the queue or being written.
     queued: AtomicUsize,
-    bulk: Arc<Semaphore>,
+    bulk: Arc<Bulk>,
     /// Cancelled when the link is closed or has died.
     done: CancellationToken,
     /// Whether the link ended, or went silent, without the relay being told.
@@ -148,8 +150,8 @@ impl std::fmt::Debug for Channel {
 struct Request {
     cells: Vec<u8>,
     sent: Option<oneshot::Sender<Result<()>>>,
-    /// See [`Channel::bulk`]. It is given back when the cells were written.
-    _bulk: Option<OwnedSemaphorePermit>,
+    /// It is given back when the cells were written.
+    _bulk: Option<BulkPermit>,
 }
 
 impl Link {
@@ -185,7 +187,7 @@ impl Link {
             circuits: Mutex::new(Some(HashMap::new())),
             queue,
             queued: AtomicUsize::new(0),
-            bulk: Arc::new(Semaphore::new(1)),
+            bulk: Arc::default(),
             done: CancellationToken::new(),
             lost: AtomicBool::new(false),
             watch: options.watch.map(Watch::new),
@@ -322,6 +324,12 @@ impl Channel {
         }
     }
 
+    /// The number of circuits.
+    #[cfg(test)]
+    pub(crate) fn circuits_for_test(&self) -> usize {
+        self.circuits.lock().unwrap().as_ref().map_or(0, HashMap::len)
+    }
+
     fn enqueue(&self, request: Request) {
         self.queued.fetch_add(1, Ordering::Relaxed);
         // If this fails, the link has ended, and the request is dropped, which its sender sees.
@@ -330,17 +338,15 @@ impl Channel {
 
     /// Sends cells, one after the other in `cells`. They share a TLS record and a system call.
     /// Cells are sent in the order of the calls, whether anybody waits for the result or not.
-    /// `bulk` is the permit from [`Channel::bulk`].
-    pub(crate) fn send(&self, cells: Vec<u8>, bulk: Option<OwnedSemaphorePermit>) -> Sent {
+    /// Several cells need the permit from [`Channel::bulk`].
+    pub(crate) fn send(&self, cells: Vec<u8>, bulk: Option<BulkPermit>) -> Sent {
         let (sent, result) = oneshot::channel();
         self.enqueue(Request { cells, sent: Some(sent), _bulk: bulk });
         Sent(result)
     }
 
-    /// Those who write several cells at once must hold this from before they prepare them until
-    /// the link has written them. So however many there are, a cell of somebody else waits for
-    /// one such write at most.
-    pub(crate) fn bulk(&self) -> &Arc<Semaphore> {
+    /// The permit for those who send several cells at once.
+    pub(crate) fn bulk(&self) -> &Arc<Bulk> {
         &self.bulk
     }
 

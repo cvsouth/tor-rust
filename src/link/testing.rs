@@ -22,7 +22,7 @@ use tokio_rustls::server::TlsStream;
 use tokio_util::sync::{CancellationToken, WaitForCancellationFutureOwned};
 
 use super::certs::testing::certs_payload;
-use super::{Io, Link, Links, Relay, Share};
+use super::{Io, Link, Links, Options, Relay, Share};
 use crate::cell::testing::var_cell;
 use crate::cell::{self, Cell};
 use crate::error::Result;
@@ -105,6 +105,15 @@ impl FakeRelay {
 
     /// Returns a link to this relay, and the relay's end of it.
     pub(crate) async fn link(&self) -> (Link, RelayReader, RelayWriter) {
+        self.link_with(Options::default()).await
+    }
+
+    /// Returns the same for a link that notices when nothing arrives any more.
+    pub(crate) async fn watched_link(&self) -> (Link, RelayReader, RelayWriter) {
+        self.link_with(Options { watch: Some(Box::new(|| {})), ..Options::default() }).await
+    }
+
+    async fn link_with(&self, options: Options) -> (Link, RelayReader, RelayWriter) {
         let (client, relay) = duplex(64 << 10);
         let client = Mutex::new(Some(client));
         let dial = move |_| -> BoxFuture<io::Result<Box<dyn Io>>> {
@@ -112,7 +121,7 @@ impl FakeRelay {
             Box::pin(async { Ok(Box::new(client) as Box<dyn Io>) })
         };
         let want = self.relay();
-        let (link, accepted) = tokio::join!(Link::open(&want, &dial, Default::default()), self.accept(relay));
+        let (link, accepted) = tokio::join!(Link::open(&want, &dial, options), self.accept(relay));
         let (from, to, _) = accepted.unwrap();
         (link.unwrap(), from, to)
     }

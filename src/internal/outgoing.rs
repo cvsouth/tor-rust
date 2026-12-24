@@ -150,7 +150,7 @@ mod tests {
     #[test]
     fn nobody_else_connects() {
         let ways_out = Regex::new(WAYS_OUT).unwrap();
-        let tests_begin = Regex::new(r"#\[cfg\(test\)\]\n(pub(\(\w+\))? )?mod \w+ \{").unwrap();
+        let tests_begin = Regex::new(r"#\[cfg\((all\()?test\b.*\]\n(pub(\(\w+\))? )?mod \w+ \{").unwrap();
         let mut files = 0;
         let mut dirs = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
         while let Some(dir) = dirs.pop() {
