@@ -689,6 +689,24 @@ async fn refuses_streams() {
     assert!(!circuit.accepts_streams(), "the link has ended");
 }
 
+/// Since when a circuit has had no streams.
+#[tokio::test(start_paused = true)]
+async fn unused_since() {
+    let (circuit, _relays) = finished(3).await;
+    let unused_for = || circuit.unused_since().map(|since| since.elapsed());
+    sleep(SECOND).await;
+    assert_eq!(unused_for(), Some(SECOND), "it is new");
+    let streams = [circuit.open_stream().unwrap(), circuit.open_stream().unwrap()];
+    assert_eq!(unused_for(), None);
+    for (stream, unused) in streams.iter().zip([None, Some(SECOND)]) {
+        circuit.close_stream(stream.id, &[1]);
+        sleep(SECOND).await;
+        assert_eq!(unused_for(), unused);
+    }
+    circuit.destroy();
+    assert_eq!(unused_for(), None);
+}
+
 /// Which messages have the link watched. Those that are never answered must not: the link would
 /// be tested for nothing after every download.
 #[tokio::test(start_paused = true)]

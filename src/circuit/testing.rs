@@ -7,6 +7,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::time::timeout;
 use x25519_dalek::{PublicKey, StaticSecret};
 
+use super::crypto::Layer;
 use super::crypto::testing::RelayLayer;
 use super::*;
 use crate::descriptor::RelayInfo;
@@ -76,6 +77,27 @@ pub(crate) async fn build_watched(hops: usize) -> (Setup, Relays) {
     let mut relays = Relays::new(from, to);
     let setup = relays.add_circuit(&link.into(), hops).await;
     (setup, relays)
+}
+
+impl Setup {
+    /// Returns a circuit with one hop that nobody knows of at the other end of the link, and its
+    /// ID. Unlike a real one it takes no time.
+    pub(crate) fn unanswered(share: &Share) -> (Setup, u32) {
+        let channel = share.link().channel().clone();
+        let (id, cells) = channel.register().unwrap();
+        let number = id.get();
+        let (forward, backward) = Layer::pair(&ntor::Keys::from_bytes(&[0; 72]));
+        let setup = Setup {
+            channel,
+            cells,
+            on_link: Some(OnLink { id, share: share.clone(), ended_by_relay: false }),
+            forward: Forward::new(forward),
+            backward: Backward::new(backward),
+            last_addr: share.link().addr(),
+            options: Options::default(),
+        };
+        (setup, number)
+    }
 }
 
 impl Relays {

@@ -2,6 +2,7 @@
 
 pub mod bridge;
 mod cell;
+pub mod circpool;
 pub mod circuit;
 pub mod descriptor;
 pub mod directory;

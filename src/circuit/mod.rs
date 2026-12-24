@@ -150,6 +150,8 @@ struct Streams {
     table: HashMap<u16, StreamEntry>,
     /// Where the search for a free ID begins.
     next_id: u16,
+    /// When the last one was closed, or when the circuit was built if there was none.
+    unused_since: Instant,
 }
 
 /// The circuit's end of a stream.
@@ -241,9 +243,13 @@ impl Circuit {
         let shared = Arc::new(Shared {
             id: on_link.as_ref().map(OnLink::to_string).unwrap_or_default(),
             channel,
-            // A fixed ID to start with, or one counter for all circuits, would let relays
-            // recognize circuits of the same client.
-            streams: Mutex::new(on_link.is_some().then(|| Streams { table: HashMap::new(), next_id: rand::random() })),
+            streams: Mutex::new(on_link.is_some().then(|| Streams {
+                table: HashMap::new(),
+                // A fixed ID to start with, or one counter for all circuits, would let relays
+                // recognize circuits of the same client.
+                next_id: rand::random(),
+                unused_since: Instant::now(),
+            })),
             window: Arc::new(Semaphore::new(CIRCUIT_WINDOW)),
             window_used_up: Mutex::new(None),
             ended: CancellationToken::new(),
@@ -289,6 +295,13 @@ impl Circuit {
         }
         let stalled = |since: Instant| since.elapsed() >= WINDOW_STALL;
         shared.window.available_permits() > 0 || !shared.window_used_up.lock().unwrap().is_some_and(stalled)
+    }
+
+    /// Returns since when the circuit has had no streams. It is `None` if there are some, or if
+    /// the circuit has ended.
+    pub(crate) fn unused_since(&self) -> Option<Instant> {
+        let streams = self.shared.streams.lock().unwrap();
+        streams.as_ref().filter(|streams| streams.table.is_empty()).map(|streams| streams.unused_since)
     }
 
     /// The number of hops.
@@ -349,7 +362,10 @@ impl Circuit {
     /// Frees the ID of a stream. Unless the relay has ended the stream, it is told to with
     /// `end`, the body of END.
     pub(crate) fn close_stream(&self, id: u16, end: &[u8]) {
-        let entry = self.shared.streams.lock().unwrap().as_mut().and_then(|streams| streams.table.remove(&id));
+        let entry = self.shared.streams.lock().unwrap().as_mut().and_then(|streams| {
+            streams.unused_since = Instant::now(); // which only matters if it was the last one
+            streams.table.remove(&id)
+        });
         if entry.is_some_and(|entry| entry.cells.is_some()) {
             let _ = self.shared.send(relay::END, id, end);
         }
