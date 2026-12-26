@@ -4,7 +4,6 @@
 use std::fmt::{Debug, Write as _};
 use std::io::{Read, stdin};
 use std::path::Path;
-use std::sync::LazyLock;
 use std::time::Duration;
 use std::{env, process, thread};
 
@@ -18,9 +17,10 @@ use tokio::time::{sleep, timeout};
 use tracing::field::Field;
 use tracing::span::{Attributes, Id, Record};
 use tracing::subscriber::DefaultGuard;
-use tracing::{Dispatch, Event, Metadata, Subscriber};
+use tracing::{Event, Metadata, Subscriber};
 
 use super::Program;
+use crate::internal::testing::listen;
 
 /// How long a test waits for something that should happen at once.
 pub(super) const LIMIT: Duration = Duration::from_secs(30);
@@ -128,7 +128,7 @@ async fn offer_transports(dies: bool) {
         .collect();
     environment.sort();
     println!("VERSION 1");
-    println!("LOG SEVERITY=notice MESSAGE=\"environment: {}\"", environment.join(" "));
+    println!("LOG SEVERITY=notice MESSAGE=\"environment: {}\"", environment.join(" ").replace('\\', r"\\"));
     println!("LOG SEVERITY=debug MESSAGE=\"address: {addr}\"");
     println!("CMETHOD fake socks5 {addr}");
     println!("CMETHOD-ERROR other it is broken");
@@ -175,12 +175,8 @@ pub(super) struct Log(watch::Sender<String>);
 impl Log {
     /// Collects what this thread logs until the guard is dropped.
     pub(super) fn collect() -> (Log, DefaultGuard) {
-        // If there is only one subscriber, `tracing` does not ask it about events that a thread
-        // without one was the first to log.
-        static ANOTHER: LazyLock<Dispatch> = LazyLock::new(|| Dispatch::new(Log::default()));
-        LazyLock::force(&ANOTHER);
         let log = Log::default();
-        (log.clone(), tracing::subscriber::set_default(log))
+        (log.clone(), listen(log))
     }
 
     pub(super) fn text(&self) -> String {

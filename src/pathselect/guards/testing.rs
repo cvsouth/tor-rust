@@ -2,20 +2,21 @@
 
 use std::fmt;
 use std::net::{Ipv6Addr, SocketAddrV6};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, LazyLock};
 
 use tempfile::TempDir;
 use tokio::time::sleep;
 use tracing::field::Field;
 use tracing::level_filters::LevelFilter;
 use tracing::span::{Attributes, Id, Record};
-use tracing::subscriber::{DefaultGuard, set_default};
-use tracing::{Dispatch, Event, Metadata, Subscriber};
+use tracing::subscriber::DefaultGuard;
+use tracing::{Event, Metadata, Subscriber};
 
 use super::*;
 use crate::directory::testing::{consensus, relay};
 use crate::internal::clock::fake;
+use crate::internal::testing::listen;
 
 pub(super) const SECOND: Duration = Duration::from_secs(1);
 pub(super) const MINUTE: Duration = Duration::from_secs(60);
@@ -310,22 +311,13 @@ pub(super) struct Log {
     _set: DefaultGuard,
 }
 
-struct Messages {
-    level: LevelFilter,
-    messages: Arc<Mutex<Vec<String>>>,
-}
-
-/// While there is only one subscriber, the first thread that logs a message decides for all threads
-/// whether anyone wants it. That can be a thread that has no subscriber. So there is always this
-/// other one, which wants nothing.
-static OTHER: LazyLock<Dispatch> =
-    LazyLock::new(|| Dispatch::new(Messages { level: LevelFilter::OFF, messages: Arc::default() }));
+/// Takes everything but messages for debugging.
+struct Messages(Arc<Mutex<Vec<String>>>);
 
 impl Log {
     pub(super) fn new() -> Log {
-        LazyLock::force(&OTHER);
         let messages = Arc::default();
-        let _set = set_default(Messages { level: LevelFilter::INFO, messages: Arc::clone(&messages) });
+        let _set = listen(Messages(Arc::clone(&messages)));
         Log { messages, _set }
     }
 
@@ -337,15 +329,15 @@ impl Log {
 
 impl Subscriber for Messages {
     fn enabled(&self, metadata: &Metadata<'_>) -> bool {
-        *metadata.level() <= self.level
+        *metadata.level() <= LevelFilter::INFO
     }
 
     fn max_level_hint(&self) -> Option<LevelFilter> {
-        Some(self.level)
+        Some(LevelFilter::INFO)
     }
 
     fn event(&self, event: &Event<'_>) {
-        let mut messages = self.messages.lock().unwrap();
+        let mut messages = self.0.lock().unwrap();
         event.record(&mut |field: &Field, value: &dyn fmt::Debug| {
             if field.name() == "message" {
                 messages.push(format!("{value:?}"));

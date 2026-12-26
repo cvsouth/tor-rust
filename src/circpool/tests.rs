@@ -8,9 +8,10 @@ use rand::{RngExt, SeedableRng};
 use tokio::time::timeout;
 use tracing::field::Field;
 
-use super::testing::{Build, NO_EXIT, Script, only, request};
+use super::testing::{NO_EXIT, Script, only, request};
 use super::*;
 use crate::internal::clock::fake;
+use crate::internal::testing::listen;
 use crate::link::testing::settle;
 
 const SECOND: Duration = Duration::from_secs(1);
@@ -519,9 +520,7 @@ impl tracing::Subscriber for Log {
 #[tokio::test(start_paused = true)]
 async fn says_why_there_are_no_circuits() {
     let log = Log::default();
-    let _guard = tracing::subscriber::set_default(log.clone());
-    // While there is only one, tracing takes it that nobody wants what another thread logs first.
-    let _second = tracing::Dispatch::new(Log::default());
+    let _guard = listen(log.clone());
     let online = Arc::new(AtomicBool::new(false));
     let is_online = online.clone();
     let script = Script::new(move |_, port| (Duration::ZERO, only(port).filter(|_| is_online.load(Relaxed)))).await;
@@ -1640,11 +1639,15 @@ async fn chaos() {
             worker.await.unwrap();
         }
 
-        // What nobody uses any more ends, and new streams still get circuits.
+        // What nobody uses any more ends. Some circuits were built for streams that did not wait until
+        // the end. They are for others, until the pool has not been used for some time.
         sleep(12 * MINUTE).await;
+        assert!(chaos.known.lock().unwrap().iter().all(|known| known.circuit.has_ended()), "{seed}");
+        sleep(66 * MINUTE).await;
+        assert_eq!(script.open().await, 0, "{seed}");
+
+        // New streams still get circuits.
         let builds = script.builds();
-        let is_ready = |build: &Build| build.port.is_none() && !build.allows.is_empty() && build.closed.is_none();
-        assert!(builds.iter().filter(|build| is_ready(build)).count() <= 3, "{seed}");
         for (port, isolation) in [(443, ""), (22, ""), (443, "one"), (22, "two")] {
             assert!(chaos.pool.assign(&request("a.com", port, isolation), ASSIGN_TIMEOUT).await.is_ok());
         }
