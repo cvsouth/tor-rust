@@ -2,7 +2,8 @@
 //!
 //! [`Guards`] chooses the first one. It keeps to the same few relays, on which the anonymity of a
 //! client depends. The others are chosen after it, so that they suit the guard: the other way
-//! round, an exit near the guard would have the client turn to another guard.
+//! round, an exit near the guard would have the client turn to another guard. Those of circuits for
+//! onion services come from [`Vanguards`].
 
 mod guards;
 mod vanguards;
@@ -10,7 +11,7 @@ mod vanguards;
 use rand::seq::IndexedRandom;
 
 pub use guards::{FirstHop, Guards, NoGuard};
-pub(crate) use vanguards::Vanguards;
+pub use vanguards::{Slow, Vanguards};
 
 use crate::directory::{Consensus, Position, Relay};
 use crate::error::{Error, Result};
@@ -26,17 +27,13 @@ pub fn select_exit<'a>(consensus: &'a Consensus, avoid: Option<&Relay>) -> Resul
 
 /// Does the same as [`select_exit`] for a destination port that is known. For any other, check
 /// [`suits_port`].
-pub(crate) fn select_exit_for_port<'a>(
-    consensus: &'a Consensus,
-    port: u16,
-    avoid: Option<&Relay>,
-) -> Result<&'a Relay> {
+pub fn select_exit_for_port<'a>(consensus: &'a Consensus, port: u16, avoid: Option<&Relay>) -> Result<&'a Relay> {
     exit_for(consensus, &[port], avoid)
 }
 
 /// Reports whether an exit is good for connections to a port: it allows the port and, if they tend
 /// to stay open for long, the relay is a stable one.
-pub(crate) fn suits_port(exit: &Relay, port: u16) -> bool {
+pub fn suits_port(exit: &Relay, port: u16) -> bool {
     exit.allows_port(port) && (exit.flags.stable || !LONG_LIVED_PORTS.contains(&port))
 }
 
@@ -66,7 +63,7 @@ fn middle(consensus: &Consensus, suits: impl Fn(&Relay) -> bool) -> Result<&Rela
 
 /// Chooses a directory cache, to be the last relay of a circuit for requests to it. It avoids the
 /// guard as [`select_exit`] does.
-pub(crate) fn select_dir_cache<'a>(consensus: &'a Consensus, avoid: Option<&Relay>) -> Result<&'a Relay> {
+pub fn select_dir_cache<'a>(consensus: &'a Consensus, avoid: Option<&Relay>) -> Result<&'a Relay> {
     let suits = |relay: &Relay| relay.flags.v2_dir && relay.flags.fast && is_usable(relay) && !conflicts(relay, avoid);
     choose(consensus, Position::Directory, suits).ok_or_else(|| Error::msg("no suitable directory caches found"))
 }

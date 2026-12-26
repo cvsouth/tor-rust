@@ -259,7 +259,9 @@ async fn waits_longer_before_each_restart() {
     assert_eq!(began.elapsed(), Duration::from_secs(1 + 2 + 4 + 8 + 16 + 32 + 60 + 60));
 }
 
-/// This program does not get ready, and is ended for that after more than a minute.
+/// This program does not get ready, and is ended for that after more than a minute. On Windows,
+/// blocking threads read what it writes, and the paused clock stands still while there are any.
+#[cfg(not(windows))]
 #[tokio::test(start_paused = true)]
 async fn does_not_wait_longer_if_the_program_has_run_for_some_time() {
     let (program, log, _guard) = start("says nothing", |supervisor| {
@@ -314,7 +316,7 @@ async fn gives_up_after_some_time() {
     let limit = Duration::from_secs(5);
     for (state, took, reason) in [
         (State::Starting, READY_TIMEOUT, "fake has not started to work as a program for pluggable transports"),
-        (ready(silent), limit + NOTICE_TIMEOUT, "no answer from the program: timed out"),
+        (ready(silent), limit, "no answer from the program: timed out"),
     ] {
         let (program, supervisor) = Program::new("fake".into(), hide);
         supervisor.state.send_replace(state);

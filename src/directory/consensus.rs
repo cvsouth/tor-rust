@@ -41,7 +41,7 @@ pub struct Consensus {
     pub relays: Vec<Relay>,
     /// Settings for all clients and relays.
     pub params: HashMap<String, i64>,
-    bandwidth_weights: HashMap<String, i64>,
+    pub(super) bandwidth_weights: HashMap<String, i64>,
     document: Vec<u8>,
     /// How much of it the signatures cover.
     signed: usize,

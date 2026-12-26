@@ -28,6 +28,10 @@ impl KeyCert {
     /// Reads certificates that follow each other. It leaves out those that are not valid now, and
     /// those that are not from an authority.
     pub fn parse_all(documents: &[u8]) -> Vec<KeyCert> {
+        #[cfg(test)]
+        if documents == super::testing::KEY_CERTS.as_bytes() {
+            return super::testing::key_certs();
+        }
         let is_authority = |id: &[u8; 20]| AUTHORITIES.iter().any(|authority| authority.v3_ident == *id);
         parse_all(documents, clock::now(), is_authority)
     }

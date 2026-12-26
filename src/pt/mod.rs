@@ -140,9 +140,8 @@ impl Program {
         let mut result = self.attempt(&mut state, transport, bridge, args, limit).await;
         // When the program dies, its connections often end before it is known here. The next one
         // comes at once, and the bridge must not be blamed if that fails: it waits for the restart.
-        if matches!(&result, Err(err) if err.is::<io::Error>())
-            && timeout(NOTICE_TIMEOUT, state.changed()).await.is_ok()
-        {
+        let ended = |err: &Error| err.find::<io::Error>().is_some_and(|err| err.kind() != io::ErrorKind::TimedOut);
+        if result.as_ref().is_err_and(ended) && timeout(NOTICE_TIMEOUT, state.changed()).await.is_ok() {
             result = self.attempt(&mut state, transport, bridge, args, limit).await;
         }
         Ok(result.with_context(|| format!("pluggable transport {transport}"))?)

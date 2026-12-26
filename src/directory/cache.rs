@@ -194,7 +194,7 @@ impl CachedMicrodesc {
 mod tests {
     use tempfile::TempDir;
 
-    use super::super::testing::{key_certs, relay, signed};
+    use super::super::testing::{self, key_certs, relay, signed};
     use super::*;
     use crate::internal::clock::fake;
 
@@ -337,7 +337,8 @@ mod tests {
         let times = r#""valid_until":"2026-06-10T15:00:00Z","fresh_until":"2026-06-10T13:00:00Z""#;
         assert_eq!(read(CONSENSUS), format!(r#"{{"document":"{document}",{times}}}"#));
         cache.save_key_certs(&key_certs()[..1]).unwrap();
-        assert_eq!(read(KEY_CERTS), r#"[{"document":""}]"#);
+        let document = BASE64.encode(testing::KEY_CERTS.as_bytes());
+        assert_eq!(read(KEY_CERTS), format!(r#"[{{"document":"{document}"}}]"#));
     }
 
     /// What is in the cache has to pass the same checks as what comes from the network.

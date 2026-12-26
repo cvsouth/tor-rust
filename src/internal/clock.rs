@@ -16,15 +16,37 @@ pub(crate) fn now() -> Timestamp {
 /// A clock for tests. It goes on with the time of tokio, which tests can pause.
 #[cfg(test)]
 pub(crate) mod fake {
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
 
     use jiff::{SignedDuration, Timestamp};
     use tokio::time::Instant;
 
-    thread_local!(static SET: Cell<Option<(Timestamp, Instant)>> = const { Cell::new(None) });
+    thread_local! {
+        static SET: Cell<Option<(Timestamp, Instant)>> = const { Cell::new(None) };
+        static LAST_READ: Cell<Option<Instant>> = const { Cell::new(None) };
+        static TIMES_READ: Cell<usize> = const { Cell::new(0) };
+        static ON_READ: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+    }
 
     pub(super) fn now() -> Option<Timestamp> {
-        SET.get().map(|(time, at)| time + SignedDuration::try_from(at.elapsed()).unwrap())
+        let (time, at) = SET.get()?;
+        if LAST_READ.replace(Some(Instant::now())) != Some(Instant::now()) {
+            TIMES_READ.set(TIMES_READ.get() + 1);
+        }
+        if let Some(run) = ON_READ.take() {
+            run();
+        }
+        Some(time + SignedDuration::try_from(at.elapsed()).unwrap())
+    }
+
+    /// Returns at how many different times the clock was read since the last call of this.
+    pub(crate) fn times_read() -> usize {
+        TIMES_READ.take()
+    }
+
+    /// Has something happen when the clock is read the next time.
+    pub(crate) fn on_read(run: impl FnOnce() + 'static) {
+        ON_READ.set(Some(Box::new(run)));
     }
 
     /// Sets the clock of this thread until the result is dropped.

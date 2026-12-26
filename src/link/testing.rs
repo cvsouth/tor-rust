@@ -9,7 +9,7 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use ed25519_dalek::SigningKey;
-use jiff::{Timestamp, ToSpan};
+use jiff::ToSpan;
 use rustls::ServerConfig;
 use rustls::pki_types::PrivatePkcs8KeyDer;
 use sha2::{Digest, Sha256};
@@ -28,6 +28,7 @@ use crate::cell::testing::var_cell;
 use crate::cell::{self, Cell};
 use crate::error::Result;
 use crate::internal::BoxFuture;
+use crate::internal::clock;
 use crate::internal::rsa_key::testing::{private_key, public_der};
 use crate::internal::torcert::testing::{build, build_with_key};
 
@@ -63,7 +64,7 @@ impl FakeRelay {
     pub(super) fn with_tls(config: ServerConfig, cert: &[u8]) -> FakeRelay {
         let identity = SigningKey::from_bytes(&rand::random());
         let signing = SigningKey::from_bytes(&rand::random());
-        let expires = Timestamp::now() + 1000.hours();
+        let expires = clock::now() + 1000.hours();
         let tls_hash = Sha256::digest(cert).into();
         let mut relay = FakeRelay {
             identity: identity.verifying_key().to_bytes(),
@@ -83,10 +84,10 @@ impl FakeRelay {
     /// Has the relay prove an RSA identity too, that of [`private_key`] with this number.
     pub(crate) fn with_rsa_identity(mut self, number: usize) -> FakeRelay {
         let key = private_key(number);
-        let now = Timestamp::now();
+        let now = clock::now();
         self.rsa_id = Some(rsa_id(&key));
-        self.certs.push((2, rsa_identity_cert(&public_der(&key), &key, now - 1.hour(), now + 1.hour())));
-        self.certs.push((7, cross_cert(&self.identity, now + 2.hours(), CROSS_CERT_CONTEXT, &key)));
+        self.certs.push((2, rsa_identity_cert(&public_der(&key), &key, now - 1.hour(), now + 1000.hours())));
+        self.certs.push((7, cross_cert(&self.identity, now + 1000.hours(), CROSS_CERT_CONTEXT, &key)));
         self.build_cells();
         self
     }

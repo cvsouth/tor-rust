@@ -25,7 +25,7 @@ pub use authorities::{AUTHORITIES, Authority};
 pub use cache::Cache;
 pub(crate) use cache::create_private;
 pub use consensus::Consensus;
-pub(crate) use consensus::{Position, Weights};
+pub(crate) use consensus::Position;
 pub use diff::BadDiff;
 pub use fetch::{fetch, fetch_consensus, fetch_newer_consensus};
 pub use key_cert::{KeyCert, fetch_key_certs};

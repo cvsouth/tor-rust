@@ -87,7 +87,7 @@ impl Guards {
     /// Has the client use these bridges instead of guards. It works like [`Guards::new`]. The
     /// relays that [`Guards::select`] returns have nothing but the address of a bridge then, and
     /// the consensus can be an empty one.
-    pub(crate) fn with_bridges(dir: Option<PathBuf>, bridges: &[SocketAddr]) -> Guards {
+    pub fn with_bridges(dir: Option<PathBuf>, bridges: &[SocketAddr]) -> Guards {
         let bridges = bridges.iter().map(|addr| (id(*addr), unknown(*addr))).collect();
         // The file has as many as the user has set in the last weeks.
         let guards = Guards::open(dir, FILE, usize::MAX, Source::Bridges(bridges));
@@ -106,7 +106,7 @@ impl Guards {
 
     /// Returns the bridges that the client may try now, in the order in which [`Guards::select`]
     /// would return them if each one fails.
-    pub(crate) fn due_bridges(&self) -> Vec<FirstHop> {
+    pub fn due_bridges(&self) -> Vec<FirstHop> {
         let mut state = self.state.lock().unwrap();
         state.save();
         state.due().collect()
@@ -114,7 +114,7 @@ impl Guards {
 
     /// Reports that the bridge has extended a circuit to a second relay. It does nothing for
     /// guards, like [`Guards::cannot_extend`] and [`Guards::extending`].
-    pub(crate) fn extended(&self, hop: &FirstHop) {
+    pub fn extended(&self, hop: &FirstHop) {
         let mut state = self.state.lock().unwrap();
         let Some(i) = state.find_bridge(hop) else { return };
         let bridge = &mut state.sample[i];
@@ -130,7 +130,7 @@ impl Guards {
     /// Reports that the bridge has not extended a circuit to a second relay, which was asked for
     /// at the given time. Only report what can be the bridge's fault: not that the second relay
     /// has refused, or that the link to the bridge has failed.
-    pub(crate) fn cannot_extend(&self, hop: &FirstHop, second: &[u8; 20], began: Instant) {
+    pub fn cannot_extend(&self, hop: &FirstHop, second: &[u8; 20], began: Instant) {
         let mut state = self.state.lock().unwrap();
         let Some(i) = state.find_bridge(hop) else { return };
         let Guard { dead_end, extends, .. } = &mut state.sample[i];
@@ -149,7 +149,7 @@ impl Guards {
 
     /// Reports that the client is about to extend a circuit from the bridge. If that is a dead
     /// end, this one circuit shows whether it still is. The others go over other bridges.
-    pub(crate) fn extending(&self, hop: &FirstHop) {
+    pub fn extending(&self, hop: &FirstHop) {
         let mut state = self.state.lock().unwrap();
         let Some(i) = state.find_bridge(hop).filter(|i| state.sample[*i].dead_end) else { return };
         if let Some(last) = state.sample[i].failure() {
@@ -160,7 +160,7 @@ impl Guards {
     /// Reports whether the bridge is a dead end and another one that is not has extended a circuit
     /// since this one last did. The client then has better circuits than those over this bridge,
     /// which may no longer get through either, without any sign of it.
-    pub(crate) fn superseded(&self, hop: &FirstHop) -> bool {
+    pub fn superseded(&self, hop: &FirstHop) -> bool {
         let state = self.state.lock().unwrap();
         let Some(i) = state.find_bridge(hop) else { return false };
         let bridge = &state.sample[i];
@@ -170,32 +170,32 @@ impl Guards {
 
     /// Reports whether the client can connect to one of the bridges, or could when it last tried,
     /// but does not get through to other relays from there.
-    pub(crate) fn dead_ends(&self) -> bool {
+    pub fn dead_ends(&self) -> bool {
         let state = self.state.lock().unwrap();
         state.reachable().any(|(i, _)| state.sample[i].failure().is_some_and(|failure| failure.kind == Kind::DeadEnd))
     }
 
     /// Reports whether all bridges have failed and none has worked since.
-    pub(crate) fn bridges_fail(&self) -> bool {
+    pub fn bridges_fail(&self) -> bool {
         let state = self.state.lock().unwrap();
         state.reachable().all(|(i, _)| state.sample[i].failure().is_some())
     }
 
     /// Reports whether guards with the same directory have used bridges, and
     /// [`Guards::forget_bridges`] was not called since then. If it is not sure, the answer is yes.
-    pub(crate) fn used_bridges(&self) -> bool {
+    pub fn used_bridges(&self) -> bool {
         self.dir.as_ref().is_some_and(|dir| dir.join(FILE).try_exists().unwrap_or(true))
     }
 
     /// Notes that the client uses bridges, and reports whether [`Guards::used_bridges`] will know
     /// that at the next start.
-    pub(crate) fn remember_bridges(&self) -> bool {
+    pub fn remember_bridges(&self) -> bool {
         self.state.lock().unwrap().save();
         self.used_bridges()
     }
 
     /// Removes what is known of the bridges that were used before.
-    pub(crate) fn forget_bridges(&self) -> Result<()> {
+    pub fn forget_bridges(&self) -> Result<()> {
         let Some(dir) = &self.dir else { return Ok(()) };
         let path = dir.join(FILE);
         match fs::remove_file(&path) {
@@ -467,7 +467,7 @@ mod tests {
 
         // If this cannot be saved, the user has to know.
         assert!(!Guards::with_bridges(None, &bridges).remember_bridges());
-        fs::write(dir.path().join("b"), "").unwrap();
+        fs::create_dir_all(dir.path().join("b").join(FILE)).unwrap(); // which cannot be read as a file
         assert!(Guards::new(in_dir("b")).used_bridges(), "it is not certain that there were none");
         assert!(Guards::new(in_dir("b")).forget_bridges().is_err());
     }

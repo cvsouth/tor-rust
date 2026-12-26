@@ -32,7 +32,7 @@ const AVOID: Duration = Duration::from_secs(60 * 60);
 /// sees which guard the client uses. So the client takes it from a few relays that it keeps for
 /// days. As in the specification they are not saved: a restart draws new ones.
 #[derive(Default)]
-pub(crate) struct Vanguards {
+pub struct Vanguards {
     state: Mutex<State>,
 }
 
@@ -60,12 +60,7 @@ impl Vanguards {
     /// relays, which would tell the service about the others. Relays refuse to extend a circuit to
     /// themselves or to the relay before them, so only that is avoided. The target can be the
     /// guard.
-    pub(crate) fn select(
-        &self,
-        consensus: &Consensus,
-        guard: &[u8; 20],
-        target: Option<&[u8; 20]>,
-    ) -> Result<[Relay; 2]> {
+    pub fn select(&self, consensus: &Consensus, guard: &[u8; 20], target: Option<&[u8; 20]>) -> Result<[Relay; 2]> {
         let avoid = |relay: &Relay| relay.rsa_id == *guard || Some(&relay.rsa_id) == target;
         let second = self.state.lock().unwrap().select(consensus, avoid)?;
         // The service sees which relay is the rendezvous point. C Tor chooses it by middle weight
@@ -78,7 +73,7 @@ impl Vanguards {
     /// Notes that a circuit could not be extended from the guard to its second relay, and that the
     /// link to the guard is not to blame. The relay stays in the second layer, as anyone who can
     /// make it fail could otherwise have the client draw new ones until one is theirs.
-    pub(crate) fn failed(&self, second: &[u8; 20]) {
+    pub fn failed(&self, second: &[u8; 20]) {
         let mut state = self.state.lock().unwrap();
         if let Some(vanguard) = state.second_layer.iter_mut().find(|vanguard| vanguard.relay.rsa_id == *second) {
             vanguard.failed = Some(Instant::now());
@@ -88,14 +83,14 @@ impl Vanguards {
     /// Notes that a circuit is taking long to be extended from the guard to its second relay. The
     /// others are preferred, but only until the result is dropped. This need not be the relay's
     /// fault: anyone who can hold up the client's traffic can make it look slow.
-    pub(crate) fn slow(&self, second: &[u8; 20]) -> Slow<'_> {
+    pub fn slow(&self, second: &[u8; 20]) -> Slow<'_> {
         self.state.lock().unwrap().slow.push(*second);
         Slow { vanguards: self, second: *second }
     }
 }
 
 /// A circuit that is taking long to be extended; see [`Vanguards::slow`].
-pub(crate) struct Slow<'a> {
+pub struct Slow<'a> {
     vanguards: &'a Vanguards,
     second: [u8; 20],
 }

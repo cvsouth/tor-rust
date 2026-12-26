@@ -52,16 +52,19 @@ impl RsaKey {
 pub(crate) mod testing {
     use std::sync::Mutex;
 
+    use rand::SeedableRng;
+    use rand::rngs::StdRng;
     use rsa::pkcs1::EncodeRsaPublicKey;
     use rsa::{Pkcs1v15Sign, PrivateKey};
 
-    /// Returns the same key for the same number, as it takes long to make one. It is as short as
-    /// those of relays.
+    /// Returns the same key for the same number, also in the processes that tests start. It is as
+    /// short as those of relays.
     pub(crate) fn private_key(number: usize) -> PrivateKey {
         static KEYS: Mutex<Vec<PrivateKey>> = Mutex::new(Vec::new());
         let mut keys = KEYS.lock().unwrap();
         while keys.len() <= number {
-            keys.push(PrivateKey::new(&mut rand::rng(), 1024).unwrap());
+            let mut rng = StdRng::seed_from_u64(keys.len() as u64);
+            keys.push(PrivateKey::new(&mut rng, 1024).unwrap());
         }
         keys[number].clone()
     }

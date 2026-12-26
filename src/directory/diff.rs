@@ -13,7 +13,7 @@ pub(super) const HEADER: &[u8] = b"network-status-diff-version 1\n";
 /// to ask another one, and for the whole new consensus.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("bad consensus diff: {0}")]
-pub struct BadDiff(&'static str);
+pub struct BadDiff(pub(crate) &'static str);
 
 into_error!(BadDiff);
 

@@ -2,7 +2,7 @@
 name = "tor-rust"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.89"
+rust-version = "1.93"
 description = "A Tor client, as a program with a SOCKS and HTTP proxy, and as a library"
 license = "MIT"
 repository = "https://github.com/cvsouth/tor-rust"
@@ -11,6 +11,20 @@ publish = false
 
 [lib]
 name = "tor_rust"
+
+[[bin]]
+name = "tor-client"
+path = "src/main.rs"
+required-features = ["client"]
+
+[[test]]
+name = "program"
+required-features = ["client"]
+
+[features]
+default = ["client"]
+# The program tor-client. A library user does not need it.
+client = []
 
 [dependencies]
 aes = { version = "0.9.4", features = ["zeroize"] }
@@ -60,6 +74,8 @@ unreachable_pub = "warn"
 all = { level = "warn", priority = -1 }
 
 [profile.release]
+# After a mistake in the program, it must not go on in a state that nobody has thought of.
+panic = "abort"
 lto = "thin"
 strip = "symbols"
 

@@ -94,7 +94,7 @@ impl Links {
     }
 
     /// Has `dial` open the connections to relays, for example through a proxy. Without it, they
-    /// are direct.
+    /// are direct. It has to give up after some time, as nothing else limits that.
     pub fn with_dial<F, S>(self, dial: impl Fn(SocketAddr) -> F + Send + Sync + 'static) -> Links
     where
         F: Future<Output = io::Result<S>> + Send + 'static,

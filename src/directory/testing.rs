@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use data_encoding::HEXUPPER;
+use data_encoding::{BASE64_NOPAD, HEXUPPER};
 use sha1::Sha1;
 use sha2::{Digest, Sha256};
 use tokio::time::sleep;
@@ -50,6 +50,12 @@ pub(crate) fn consensus(relays: Vec<Relay>) -> Consensus {
     consensus
 }
 
+/// Has clients use guards as nothing else, as when they are few.
+pub(crate) fn spare_guards(consensus: &mut Consensus) {
+    let weights = [("Wmd", 0), ("Wmg", 0), ("Wme", 10000), ("Wmm", 10000)];
+    consensus.bandwidth_weights = weights.map(|(name, weight)| (name.to_string(), weight)).into();
+}
+
 /// Returns a certificate that has the key with that number sign for an authority.
 pub(crate) fn key_cert(authority: [u8; 20], key: usize) -> KeyCert {
     let signing_key = RsaKey::from_der(&public_der(&private_key(key))).unwrap();
@@ -58,8 +64,14 @@ pub(crate) fn key_cert(authority: [u8; 20], key: usize) -> KeyCert {
 
 /// Returns one for each authority, all with the same key.
 pub(crate) fn key_certs() -> Vec<KeyCert> {
-    AUTHORITIES.iter().map(|authority| key_cert(authority.v3_ident, 0)).collect()
+    let mut certs: Vec<_> = AUTHORITIES.iter().map(|authority| key_cert(authority.v3_ident, 0)).collect();
+    certs[0].document = KEY_CERTS.to_string();
+    certs
 }
+
+/// What servers send, and the cache has, for the certificates of [`key_certs`]. Nobody but the authorities
+/// can make certificates for them, so in tests [`KeyCert::parse_all`] knows this text.
+pub(crate) const KEY_CERTS: &str = "the certificates for tests";
 
 /// Signs the items of a consensus with the key of [`key_certs`], for that many authorities.
 pub(crate) fn signed(items: &str, authorities: usize) -> Vec<u8> {
@@ -70,6 +82,63 @@ pub(crate) fn signed(items: &str, authorities: usize) -> Vec<u8> {
         .iter()
         .map(|authority| format!("sha256 {} {key}\n{signature}", HEXUPPER.encode(&authority.v3_ident)));
     [items, &signatures.map(|signature| format!("directory-signature {signature}")).collect::<String>()].concat().into()
+}
+
+/// Returns the document that a consensus is read from, signed by all authorities.
+pub(crate) fn consensus_document(consensus: &Consensus) -> Vec<u8> {
+    let time = |time: jiff::Timestamp| time.strftime("%Y-%m-%d %H:%M:%S");
+    let numbers = |numbers: &HashMap<String, i64>| -> String {
+        numbers.iter().map(|(name, value)| format!(" {name}={value}")).collect()
+    };
+    let relays = consensus.relays.iter().map(|relay| {
+        let id = BASE64_NOPAD.encode(&relay.rsa_id);
+        let (nickname, ip, port) = (&relay.nickname, relay.ipv4.ip(), relay.ipv4.port());
+        let ipv6 = relay.ipv6.map(|ipv6| format!("a {ipv6}\n")).unwrap_or_default();
+        let digest = Sha256::digest(microdesc_document(relay.microdesc.as_ref().unwrap()));
+        let (digest, flags) = (BASE64_NOPAD.encode(&digest), flags_document(&relay.flags));
+        format!(
+            "r {nickname} {id} 2026-01-01 00:00:00 {ip} {port} 0\n{ipv6}m {digest}\ns{flags}\nw Bandwidth={}\n",
+            relay.bandwidth
+        )
+    });
+    let items = format!(
+        "network-status-version 3 microdesc\nvote-status consensus\nvalid-after {}\nfresh-until {}\nvalid-until {}\n\
+         params{}\n{}directory-footer\nbandwidth-weights{}\n",
+        time(consensus.valid_after),
+        time(consensus.fresh_until),
+        time(consensus.valid_until),
+        numbers(&consensus.params),
+        relays.collect::<String>(),
+        numbers(&consensus.bandwidth_weights),
+    );
+    signed(&items, AUTHORITIES.len())
+}
+
+fn flags_document(flags: &RelayFlags) -> String {
+    let flags = [
+        (flags.bad_exit, " BadExit"),
+        (flags.exit, " Exit"),
+        (flags.fast, " Fast"),
+        (flags.guard, " Guard"),
+        (flags.hs_dir, " HSDir"),
+        (flags.running, " Running"),
+        (flags.stable, " Stable"),
+        (flags.v2_dir, " V2Dir"),
+        (flags.valid, " Valid"),
+    ];
+    flags.into_iter().filter_map(|(is_set, name)| is_set.then_some(name)).collect()
+}
+
+/// Returns the document that a microdescriptor is read from.
+pub(crate) fn microdesc_document(microdesc: &Microdesc) -> String {
+    let families = microdesc.family_ids.join(" ");
+    let families = if families.is_empty() { families } else { format!("family-ids {families}\n") };
+    format!(
+        "onion-key\nntor-onion-key {}\n{families}p {}\nid ed25519 {}\n",
+        BASE64_NOPAD.encode(&microdesc.ntor_key),
+        microdesc.exit_policy,
+        BASE64_NOPAD.encode(&microdesc.ed25519_id.unwrap()),
+    )
 }
 
 /// What a server sends, each piece after some time.

@@ -2,11 +2,11 @@
 
 use data_encoding::{BASE64, BASE64_NOPAD, HEXUPPER};
 use ed25519_dalek::{Signer, SigningKey};
-use jiff::Timestamp;
 use rsa::PrivateKey;
 use sha1::Sha1;
 use sha2::{Digest, Sha256};
 
+use crate::internal::clock;
 use crate::internal::document::testing::object;
 use crate::internal::rsa_key::testing::{private_key, public_der, sign};
 use crate::internal::torcert::testing::build_with_key;
@@ -40,7 +40,7 @@ pub(crate) fn ed25519_key(number: u8) -> SigningKey {
 
 /// Returns a certificate for a key as an object. The time can be negative.
 pub(crate) fn cert(label: &str, cert_type: u8, hours: i64, certified: &SigningKey, signer: &SigningKey) -> String {
-    let expires = Timestamp::now() + jiff::SignedDuration::from_hours(hours);
+    let expires = clock::now() + jiff::SignedDuration::from_hours(hours);
     object(label, &build_with_key(cert_type, 1, certified.verifying_key().as_bytes(), expires, signer))
 }
 
