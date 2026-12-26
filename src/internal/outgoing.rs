@@ -140,16 +140,25 @@ mod tests {
 
     /// The uses of these names, by file, that are no way around [`tcp`].
     const HARMLESS: &[(&str, &[&str])] = &[
+        // Is what makes sure that a client with bridges connects to nothing else.
+        ("src/client/bridges.rs", &["outgoing::direct"]),
+        // Wait for applications on this computer.
+        ("src/client/listen.rs", &["TcpListener::bind", "UdpSocket"]),
+        // Looks up a route, and sends nothing.
+        ("src/client/routes.rs", &["Socket::new"]),
         // Sets an option of the connection that it gets, and writes to that.
         ("src/link/conn.rs", &["SockRef", "rustix::net"]),
         // Connects to a program on this computer that the client has started.
         ("src/pt/mod.rs", &["outgoing::direct"]),
         // Starts that and ends it.
         ("src/pt/process.rs", &["Command::new", "rustix::process"]),
+        // Answers the questions of applications on this computer.
+        ("src/socks/dns.rs", &["UdpSocket"]),
+        ("src/socks/mod.rs", &["UdpSocket"]),
     ];
 
-    /// Files with tests only.
-    const TESTS: [&str; 3] = ["/tests.rs", "/shared_tests.rs", "/testing.rs"];
+    /// Files with tests only, or their directories.
+    const TESTS: [&str; 4] = ["/tests.rs", "/tests/", "/shared_tests.rs", "/testing.rs"];
 
     /// Looks through the source code for other ways to connect.
     #[test]
@@ -166,7 +175,7 @@ mod tests {
                     continue;
                 }
                 let name = path.strip_prefix(env!("CARGO_MANIFEST_DIR")).unwrap().to_str().unwrap().replace('\\', "/");
-                let is_test = TESTS.iter().any(|test| name.ends_with(test));
+                let is_test = TESTS.iter().any(|test| name.contains(test));
                 if name == "src/internal/outgoing.rs" || !name.ends_with(".rs") || is_test {
                     continue;
                 }

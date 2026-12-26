@@ -13,6 +13,7 @@ mod ntor;
 pub mod onion;
 pub mod pathselect;
 pub mod pt;
+pub mod socks;
 pub mod stream;
 
 pub use error::{Error, Result, find_in};
