@@ -378,11 +378,15 @@ impl Circuit {
     }
 
     /// Sends a message that has to be answered, and waits until it was sent. That fails once the
-    /// link is silent.
+    /// link is silent or the circuit has ended.
     pub(crate) async fn request(&self, command: u8, stream: u16, data: &[u8]) -> Result<()> {
         self.shared.channel.expect_answer();
         let sent = self.shared.send(command, stream, data)?;
-        setup::requested(&self.shared.channel, sent).await
+        tokio::select! {
+            biased;
+            result = setup::requested(&self.shared.channel, sent) => result,
+            () = self.ended() => bail!("the circuit has ended"),
+        }
     }
 
     /// Sends data on a stream, in as many DATA cells as it needs. They are written at once, with

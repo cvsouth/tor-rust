@@ -6,7 +6,6 @@ use rand::{RngExt, SeedableRng};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::runtime::Handle;
 use tokio::task::JoinSet;
-use tokio::time::{Instant, timeout};
 
 use super::*;
 use crate::cell::testing::var_cell;
@@ -603,6 +602,33 @@ async fn blocked_line() {
     }
 }
 
+/// Its limit holds while the request waits for the line to the relay too, and so does the end of the circuit.
+#[tokio::test(start_paused = true)]
+async fn blocked_request_ends() {
+    for (destroyed, no_answer, time) in [(false, true, BEGIN_TIMEOUT), (true, false, SECOND)] {
+        for command in [relay::BEGIN, relay::RESOLVE] {
+            let (circuit, _relays) = finished(build(3)).await;
+            circuit.block_line();
+            let start = Instant::now();
+            let request = async {
+                match command {
+                    relay::BEGIN => Stream::begin(&circuit, "example.com:80", BEGIN_TIMEOUT).await.map(drop),
+                    _ => resolve(&circuit, "example.com", BEGIN_TIMEOUT).await.map(drop),
+                }
+            };
+            let destroy = async {
+                tokio::time::sleep(SECOND).await;
+                if destroyed {
+                    circuit.destroy();
+                }
+            };
+            let (result, ()) = tokio::join!(timeout(2 * BEGIN_TIMEOUT, request), destroy);
+            let err = result.expect("it still waits").unwrap_err();
+            assert_eq!((err.is::<NoAnswer>(), start.elapsed().as_secs()), (no_answer, time.as_secs()), "{err}");
+        }
+    }
+}
+
 /// Data that has arrived is delivered although the line to the relay takes no cells, so that the
 /// SENDME for it has to wait.
 #[tokio::test(start_paused = true)]
@@ -775,7 +801,9 @@ impl ChaosRelay {
                 circuit.digests.push(digest);
             }
             800..845 if !stream.ended && stream.window > 0 => {
-                circuit.digests.push(relays.answer(relay::DATA, id, &stream.records.make(1, true)));
+                let digest = relays.answer(relay::DATA, id, &stream.records.make(1, true));
+                stream.digests.push(digest); // The client may acknowledge it before END arrives
+                circuit.digests.push(digest);
                 relays.answer(relay::END, id, &[EndError::DONE]);
                 stream.ended = true;
             }

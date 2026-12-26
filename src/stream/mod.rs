@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::{OwnedSemaphorePermit, mpsc};
-use tokio::time::{Sleep, sleep};
+use tokio::time::{Instant, Sleep, sleep, timeout};
 use tokio_util::sync::{PollSemaphore, WaitForCancellationFutureOwned};
 
 pub use resolve::{NotFound, resolve, resolve_ptr};
@@ -134,6 +134,8 @@ pub struct Stream {
 struct Connecting {
     /// How long to wait. It begins when somebody waits.
     limit: Duration,
+    /// How much of that it took to send the request.
+    used: Duration,
     waiting: Option<Pin<Box<Sleep>>>,
     silent: Option<Pin<Box<WaitForCancellationFutureOwned>>>,
 }
@@ -201,20 +203,21 @@ impl Stream {
         Ok(stream)
     }
 
-    /// Sends the relay a command with a new stream ID. The answer arrives on the stream. If this
-    /// or the result is dropped, the relay is told to end the stream: it may still be connecting,
-    /// and would keep the stream open for nobody.
+    /// Sends the relay a command with a new stream ID. The answer arrives on the stream. `limit`
+    /// is for both, as an upload can block the line to the relay for long. If this or the result is
+    /// dropped, the relay is told to end the stream: it may still be connecting, and would keep the
+    /// stream open for nobody.
     async fn request(circuit: &Arc<Circuit>, command: u8, body: &[u8], limit: Duration) -> Result<Stream> {
         if body.len() > MAX_DATA_LEN {
             bail!("the target is too long");
         }
         let parts = circuit.open_stream().context("open stream")?;
         let silent = circuit.silent().map(|silent| Box::pin(silent.clone().cancelled_owned()));
-        let stream = Stream {
+        let mut stream = Stream {
             id: parts.id,
             circuit: circuit.clone(),
             cells: parts.cells,
-            connecting: Some(Connecting { limit, waiting: None, silent }),
+            connecting: Some(Connecting { limit, silent, ..Connecting::default() }),
             current: None,
             received: 0,
             end: None,
@@ -226,12 +229,14 @@ impl Stream {
             bulk: BulkWaiter::default(),
             sending: None,
         };
-        let sent = circuit.request(command, stream.id, body).await;
-        sent.map_err(|err| match err.is::<Silent>() {
-            true => err.marked(NoAnswer),
-            false => err,
-        })
-        .with_context(|| format!("send relay command {command}"))?;
+        let start = Instant::now();
+        let sent = timeout(limit, circuit.request(command, stream.id, body)).await;
+        let sent = sent.unwrap_or_else(|_| Err(too_late(limit)));
+        sent.map_err(|err| if err.is::<Silent>() { err.marked(NoAnswer) } else { err })
+            .with_context(|| format!("send relay command {command}"))?;
+        if let Some(connecting) = &mut stream.connecting {
+            connecting.used = start.elapsed();
+        }
         Ok(stream)
     }
 
@@ -251,9 +256,9 @@ impl Stream {
         {
             return Poll::Ready(Err(Error::new(Silent).marked(NoAnswer)));
         }
-        let limit = connecting.limit;
-        ready!(connecting.waiting.get_or_insert_with(|| Box::pin(sleep(limit))).as_mut().poll(cx));
-        Poll::Ready(Err(Error::msg(format!("the limit was {limit:?}")).marked(NoAnswer)))
+        let Connecting { limit, used, waiting, .. } = connecting;
+        ready!(waiting.get_or_insert_with(|| Box::pin(sleep(limit.saturating_sub(*used)))).as_mut().poll(cx));
+        Poll::Ready(Err(too_late(*limit)))
     }
 
     /// Waits for CONNECTED, or for END.
@@ -330,6 +335,10 @@ impl Stream {
         }
         Poll::Ready(circuit.num_permits())
     }
+}
+
+fn too_late(limit: Duration) -> Error {
+    Error::msg(format!("the limit was {limit:?}")).marked(NoAnswer)
 }
 
 fn broken_pipe(err: Error) -> io::Error {
