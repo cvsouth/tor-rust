@@ -60,10 +60,11 @@ impl<'a> Descriptor<'a> {
             bail!("signature: malformed, or not at the end");
         };
 
-        let (mut cert, mut revision, mut layer) = (None, None, None);
+        let (mut lifetime, mut cert, mut revision, mut layer) = (None, None, None, None);
         for item in items(&text[..=end]) {
             let item = item?;
             match item.keyword {
+                "descriptor-lifetime" => item.only_once(&mut lifetime, ())?, // Only for HSDirs
                 "descriptor-signing-key-cert" => {
                     let keys = verify_cert(&item, "ED25519 CERT", DESCRIPTOR_SIGNING, clock::now())?;
                     item.only_once(&mut cert, keys)?;
@@ -76,7 +77,8 @@ impl<'a> Descriptor<'a> {
                 _ => {}
             }
         }
-        let (Some((signer, signing_key)), Some(revision), Some(layer)) = (cert, revision, layer) else {
+        let (Some(()), Some((signer, signing_key)), Some(revision), Some(layer)) = (lifetime, cert, revision, layer)
+        else {
             bail!("the descriptor is not complete");
         };
         if signer != service.blinded_key {
@@ -371,6 +373,8 @@ mod tests {
         *forged.last_mut().unwrap() ^= 1;
         for (name, keyword, new, reason) in [
             ("another version", "hs-descriptor", "hs-descriptor 4\n", "unknown version"),
+            ("no lifetime", "descriptor-lifetime", "", "not complete"),
+            ("two lifetimes", "descriptor-lifetime", &"descriptor-lifetime 180\n".repeat(2), "more than once"),
             ("no certificate", CERT, "", "not complete"),
             ("certificate from another key", CERT, &from_attacker(8), "another service"),
             ("certificate of another type", CERT, &from_attacker(9), "another type"),

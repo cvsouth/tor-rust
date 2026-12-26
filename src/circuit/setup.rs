@@ -126,11 +126,8 @@ impl Setup {
         self.channel.start_padding();
         self.send(relay::EXTEND2, &body).await.map_err(|err| err.marked(NoAnswer).context("send EXTEND2"))?;
         debug!(to = %relay.addr.ip(), "sent EXTEND2");
-        let reply = timeout(CREATE_TIMEOUT, self.receive()).await.unwrap_or_else(|_| Err(no_answer()));
+        let reply = timeout(CREATE_TIMEOUT, self.receive(relay::EXTENDED2)).await.unwrap_or_else(|_| Err(no_answer()));
         let reply = reply.context("wait for EXTENDED2")?;
-        if reply.command() != relay::EXTENDED2 {
-            bail!("expected EXTENDED2 (15), got relay command {}", reply.command());
-        }
         let (forward, backward) = Layer::pair(&finish_ntor(handshake, reply.data())?);
         self.push(forward, backward);
         self.last_addr = relay.addr.into();
@@ -162,20 +159,32 @@ impl Setup {
         requested(&self.channel, self.channel.send(cell.into_bytes(), None)).await
     }
 
-    /// Returns the next message from the last hop. If there is an error, the circuit ends. It
-    /// can be dropped without losing a message.
+    /// Waits for a message from the last hop. If there is an error, the circuit ends. It can be
+    /// dropped without losing a message.
     ///
     /// Everything that is waited for while a circuit is being built is sent by the hop that is
-    /// the last one at that moment, so a cell from another one is against the protocol.
-    pub(crate) async fn receive(&mut self) -> Result<RelayCell> {
+    /// the last one at that moment, so an answer from another one is against the protocol. But all
+    /// of them can send padding, and messages that this client does not know (tor-spec, "Relay
+    /// cells").
+    pub(crate) async fn receive(&mut self, command: u8) -> Result<RelayCell> {
+        let last = self.backward.hops() - 1;
         let result = async {
-            let cell = next_cell(&self.channel, &mut self.cells).await?;
-            let message = open_cell(cell, &mut self.backward)?;
-            let last = self.backward.hops() - 1;
-            if message.hop != last {
-                bail!("relay command {} came from hop {}, expected hop {last}", message.command(), message.hop);
+            loop {
+                let cell = next_cell(&self.channel, &mut self.cells).await?;
+                let message = open_cell(cell, &mut self.backward)?;
+                match message.command() {
+                    found if found == command && message.hop == last => return Ok(message),
+                    // C Tor closes the circuit too if one of these comes at the wrong time.
+                    found @ (relay::SENDME
+                    | relay::EXTENDED2
+                    | relay::RENDEZVOUS_ESTABLISHED
+                    | relay::INTRODUCE_ACK
+                    | relay::RENDEZVOUS2) => {
+                        bail!("got relay command {found} from hop {}, expected {command} from hop {last}", message.hop)
+                    }
+                    found => debug!(command = found, "ignoring relay command"),
+                }
             }
-            Ok(message)
         };
         let result = result.await;
         if let Err(err) = &result
@@ -184,6 +193,13 @@ impl Setup {
             on_link.ended_by_relay = err.is::<Destroyed>();
         }
         result
+    }
+
+    /// Finds out whether the first relay had time to answer, which takes 10 seconds. See
+    /// [`Channel::had_time`].
+    pub(crate) fn had_time(&self) -> impl Future<Output = bool> + Send + use<> {
+        let channel = self.channel.clone();
+        async move { channel.had_time().await }
     }
 
     /// Has [`Circuit::accepts_streams`] return false as soon as the function returns true.

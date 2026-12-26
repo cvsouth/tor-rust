@@ -1,6 +1,7 @@
 //! The relays of circuits, for tests. One party has the keys of all of them.
 
 use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use tokio::io::AsyncWriteExt;
@@ -26,6 +27,8 @@ pub(crate) struct Relays {
     pub(crate) circuit: u32,
     /// What the client has sent already.
     early: VecDeque<Event>,
+    /// The number of cells with padding that have arrived.
+    pub(crate) padding: Arc<AtomicUsize>,
 }
 
 /// Something that the client has sent.
@@ -112,7 +115,8 @@ impl Relays {
             let _ = writer.shutdown().await;
         });
         let onion_key = StaticSecret::random();
-        Relays { from, to, onion_key, circuits: HashMap::new(), circuit: 0, early: VecDeque::new() }
+        let (circuits, early, padding) = (HashMap::new(), VecDeque::new(), Arc::default());
+        Relays { from, to, onion_key, circuits, circuit: 0, early, padding }
     }
 
     /// Returns what clients know about the relays. `n` tells them apart.
@@ -151,12 +155,25 @@ impl Relays {
             Event::Create(create) => create,
             other => panic!("got {other:?}, want CREATE"),
         };
-        let mut created = Cell::new(create.circuit(), cell::CREATED2);
-        assert_eq!((create.command(), &create.payload()[..4]), (cell::CREATE2, &[0, 2, 0, 84][..]));
-        let (answer, keys) = ntor::testing::answer(&self.onion_key, create.payload()[4..88].try_into().unwrap());
-        created.payload_mut()[..2].copy_from_slice(&[0, 64]);
-        created.payload_mut()[2..66].copy_from_slice(&answer);
-        self.add(create.circuit(), &keys);
+        assert_eq!(create.command(), cell::CREATE2);
+        self.created(&create, &self.onion_key.clone());
+    }
+
+    /// Creates the circuit that the client has asked for with this cell.
+    pub(crate) fn created(&mut self, create: &Cell, onion_key: &StaticSecret) {
+        let (request, id) = (create.payload(), create.circuit());
+        let (command, answer, keys) = if create.command() == cell::CREATE2 {
+            assert_eq!(request[..4], [0, 2, 0, 84]);
+            let (answer, keys) = ntor::testing::answer(onion_key, request[4..88].try_into().unwrap());
+            (cell::CREATED2, [&[0, 64][..], &answer].concat(), keys)
+        } else {
+            let y = [9; 20];
+            let output = setup::kdf_tor(&[&request[..20], &y].concat());
+            (cell::CREATED_FAST, [&y[..], &output[..20]].concat(), ntor::Keys::from_bytes(&output[20..]))
+        };
+        let mut created = Cell::new(id, command);
+        created.payload_mut()[..answer.len()].copy_from_slice(&answer);
+        self.add(id, &keys);
         self.write(&created);
     }
 
@@ -169,10 +186,16 @@ impl Relays {
     /// Extends a circuit as the client asks for it.
     pub(crate) async fn extend(&mut self) {
         let extend = self.next().await.message();
-        let last = self.hops() - 1;
-        assert_eq!((extend.command, extend.hop, extend.early), (relay::EXTEND2, last, true));
-        let (answer, keys) = self.answer_extend(&extend);
-        self.send(last, relay::EXTENDED2, 0, &answer);
+        assert_eq!((extend.command, extend.hop, extend.early), (relay::EXTEND2, self.hops() - 1, true));
+        self.extended(&extend, &self.onion_key.clone());
+    }
+
+    /// Extends a circuit as the client has asked for it with this message.
+    pub(crate) fn extended(&mut self, extend: &Message, onion_key: &StaticSecret) {
+        let handshake = extend.data[extend.data.len() - 84..].try_into().unwrap();
+        let (answer, keys) = ntor::testing::answer(onion_key, handshake);
+        self.circuit = extend.circuit;
+        self.send(extend.hop, relay::EXTENDED2, 0, &[&[0, 64][..], &answer].concat());
         self.circuits.get_mut(&extend.circuit).unwrap().push(RelayLayer::new(&keys));
     }
 
@@ -202,7 +225,7 @@ impl Relays {
             let Ok(mut cell) = self.from.cell().await else { return Event::Closed };
             let circuit = cell.circuit();
             match cell.command() {
-                cell::PADDING => {}
+                cell::PADDING => _ = self.padding.fetch_add(1, Ordering::Relaxed),
                 cell::CREATE_FAST | cell::CREATE2 => return Event::Create(cell),
                 cell::DESTROY => return Event::Destroy(circuit),
                 command @ (cell::RELAY | cell::RELAY_EARLY) => {

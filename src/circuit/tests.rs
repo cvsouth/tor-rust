@@ -44,8 +44,7 @@ async fn messages_get_through() {
             late |= !got.early;
             early += usize::from(got.early);
             relays.send(last, relay::INTRODUCE_ACK, 0, &body);
-            let got = setup.receive().await.unwrap();
-            assert_eq!((got.command(), got.data()), (relay::INTRODUCE_ACK, &body[..]));
+            assert_eq!(setup.receive(relay::INTRODUCE_ACK).await.unwrap().data(), body);
         }
         // Those with EXTEND2 count too. The first number is random.
         let extensions = hops - 1;
@@ -191,7 +190,7 @@ async fn create_fast() {
         setup.send(relay::BEGIN_DIR, b"request").await.unwrap();
         assert_eq!(relays.next().await.message().data, b"request");
         relays.answer(relay::DATA, 1, b"answer");
-        assert_eq!(setup.receive().await.unwrap().data(), b"answer");
+        assert_eq!(setup.receive(relay::DATA).await.unwrap().data(), b"answer");
     }
 }
 
@@ -246,7 +245,7 @@ async fn extend_fails() {
         ("link closed", 0, true, None),
         ("silent link", 0, true, None),
         ("truncated", 0, false, None),
-        ("another command", 0, false, None),
+        ("another answer", 0, false, None),
         ("from the guard", 0, false, None),
         ("not encrypted", 0, false, None),
     ];
@@ -271,7 +270,7 @@ async fn extend_fails() {
                 "link closed" => relays.close(),
                 "silent link" => {}
                 "truncated" => _ = relays.send(0, relay::TRUNCATED, 0, &[1]),
-                "another command" => _ = relays.send(1, relay::EXTEND2, 0, &right),
+                "another answer" => _ = relays.send(1, relay::INTRODUCE_ACK, 0, &right),
                 "from the guard" => _ = relays.send(0, relay::EXTENDED2, 0, &right),
                 "not encrypted" => relays.write(&Cell::new(extend.circuit, cell::RELAY)),
                 _ => {
@@ -300,18 +299,30 @@ async fn extend_fails() {
 }
 
 /// The replies to messages about the circuit come from the last hop. One from another hop ends
-/// the circuit.
+/// the circuit, as does an answer to something else. Other messages are ignored, whoever sends
+/// them.
 #[tokio::test(start_paused = true)]
 async fn reply_from_wrong_hop() {
+    const DROP: u8 = 10;
+    const UNKNOWN: u8 = 200;
     for hop in 0..3 {
-        let (mut setup, mut relays) = build(3).await;
-        relays.send(hop, relay::RENDEZVOUS_ESTABLISHED, 0, b"");
-        assert_eq!(setup.receive().await.is_ok(), hop == 2);
-        if hop == 2 {
-            relays.expect_nothing().await;
-        } else {
-            relays.expect_destroy().await;
-            assert!(setup.send(relay::INTRODUCE1, b"").await.is_err());
+        for command in [relay::RENDEZVOUS_ESTABLISHED, relay::RENDEZVOUS2, relay::SENDME, DROP, UNKNOWN] {
+            let (mut setup, mut relays) = build(3).await;
+            relays.send(hop, command, 0, b"");
+            relays.answer(relay::RENDEZVOUS_ESTABLISHED, 0, b"right");
+            let got = setup.receive(relay::RENDEZVOUS_ESTABLISHED).await;
+            let want: Option<&[u8]> = match command {
+                DROP | UNKNOWN => Some(b"right"),
+                relay::RENDEZVOUS_ESTABLISHED if hop == 2 => Some(b""),
+                _ => None,
+            };
+            assert_eq!(got.ok().as_ref().map(RelayCell::data), want, "command {command} from hop {hop}");
+            if want.is_some() {
+                relays.expect_nothing().await;
+            } else {
+                relays.expect_destroy().await;
+                assert!(setup.send(relay::INTRODUCE1, b"").await.is_err());
+            }
         }
     }
 }
@@ -320,10 +331,10 @@ async fn reply_from_wrong_hop() {
 #[tokio::test(start_paused = true)]
 async fn waiting_can_stop() {
     let (mut setup, mut relays) = build(3).await;
-    assert!(timeout(SECOND, setup.receive()).await.is_err());
+    assert!(timeout(SECOND, setup.receive(relay::INTRODUCE_ACK)).await.is_err());
     relays.write(&Cell::new(relays.circuit, cell::PADDING));
     relays.answer(relay::INTRODUCE_ACK, 0, b"");
-    assert_eq!(timeout(SECOND, setup.receive()).await.unwrap().unwrap().command(), relay::INTRODUCE_ACK);
+    assert!(timeout(SECOND, setup.receive(relay::INTRODUCE_ACK)).await.unwrap().is_ok());
     relays.expect_nothing().await;
 }
 

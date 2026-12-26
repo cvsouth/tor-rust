@@ -120,8 +120,8 @@ fn relay(specifiers: &[u8], ntor_key: [u8; 32]) -> Option<RelayInfo> {
     (rest.is_empty() && relay.rsa_id != [0; 20] && relay.addr.port() != 0).then_some(relay)
 }
 
-/// Reports whether this is an address for local networks or multicast. Relays do not extend circuits
-/// there, and C Tor does not ask them to.
+/// Reports whether this is an address for local networks or multicast. C Tor does not ask relays to
+/// connect there.
 fn is_local(ip: &Ipv4Addr) -> bool {
     matches!(
         ip.octets(),

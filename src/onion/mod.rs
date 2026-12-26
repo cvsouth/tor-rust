@@ -4,22 +4,36 @@
 // descriptor of the service (`service`), and can decrypt it (`descriptor`). This has the relays
 // that are introduction points (`intro_point`). Over one of them, the client tells the service at
 // which relay it waits for it (`introduction`).
+//
+// An attempt to connect to a service does all of that (`attempt`). It has its circuits built
+// (`builds`) when it is its turn (`queue`). The client remembers services, and which streams can
+// share a circuit to one (`services`, `stream`).
 
 mod address;
+mod attempt;
+mod builds;
+mod client;
 mod descriptor;
 mod intro_point;
 mod introduction;
+mod queue;
 mod service;
+mod services;
+mod stream;
 #[cfg(test)]
 pub(crate) mod testing;
+#[cfg(test)]
+mod tests;
 
 use sha3::{Digest, Sha3_256};
 use shake::{ExtendableOutput, Shake256, Update};
 use zeroize::Zeroizing;
 
 pub use address::{decode_address, is_onion_address};
+pub use client::{Builder, Built, Client, NoEntry};
 pub use descriptor::{NeedsClientKey, WrongClientKey};
 pub(crate) use service::period_over;
+pub use stream::Stream;
 
 // A test network needs other values here. If it has a new consensus every minute, they are 24, 12,
 // 24 and true.
