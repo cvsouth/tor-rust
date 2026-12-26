@@ -31,21 +31,21 @@ impl Cert<'_> {
             bail!("certificate is too short: {} bytes", data.len());
         };
         let mut rest = signed;
-        let mut cut_off = || Error::msg("certificate is cut off");
-        let [version, cert_type] = take(&mut rest).ok_or_else(&mut cut_off)?;
+        let cut_off = || Error::msg("certificate is cut off");
+        let [version, cert_type] = take(&mut rest).ok_or_else(cut_off)?;
         if version != 1 {
             bail!("certificate has the unknown version {version}");
         }
-        let expires = u32::from_be_bytes(take(&mut rest).ok_or_else(&mut cut_off)?);
-        let [key_type] = take(&mut rest).ok_or_else(&mut cut_off)?;
-        let certified_key = take(&mut rest).ok_or_else(&mut cut_off)?;
+        let expires = u32::from_be_bytes(take(&mut rest).ok_or_else(cut_off)?);
+        let [key_type] = take(&mut rest).ok_or_else(cut_off)?;
+        let certified_key = take(&mut rest).ok_or_else(cut_off)?;
 
         let mut signing_key = None;
-        let [extensions] = take(&mut rest).ok_or_else(&mut cut_off)?;
+        let [extensions] = take(&mut rest).ok_or_else(cut_off)?;
         for _ in 0..extensions {
-            let [len_high, len_low, kind, flags] = take(&mut rest).ok_or_else(&mut cut_off)?;
+            let [len_high, len_low, kind, flags] = take(&mut rest).ok_or_else(cut_off)?;
             let len = u16::from_be_bytes([len_high, len_low]).into();
-            let (body, after) = rest.split_at_checked(len).ok_or_else(&mut cut_off)?;
+            let (body, after) = rest.split_at_checked(len).ok_or_else(cut_off)?;
             rest = after;
             if kind == SIGNED_WITH_KEY {
                 let Ok(key) = body.try_into() else {

@@ -1,5 +1,6 @@
 //! What the tests of several modules need.
 
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::LazyLock;
 use std::time::Duration;
 
@@ -19,4 +20,23 @@ pub(crate) fn listen(subscriber: impl Subscriber + Send + Sync) -> DefaultGuard 
     });
     LazyLock::force(&ANOTHER);
     set_default(subscriber)
+}
+
+/// An address on this computer that refuses connections. Nobody else can get it as long as this exists.
+pub(crate) struct ClosedPort {
+    socket: TcpStream,
+    _other_end: TcpStream,
+}
+
+impl ClosedPort {
+    /// The port is one end of a connection. macOS does not answer at all at a port that is only taken.
+    pub(crate) fn new() -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let socket = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        Self { socket, _other_end: listener.accept().unwrap().0 }
+    }
+
+    pub(crate) fn addr(&self) -> SocketAddr {
+        self.socket.local_addr().unwrap()
+    }
 }
