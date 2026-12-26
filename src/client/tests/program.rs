@@ -20,6 +20,8 @@ use super::bridges::LISTED;
 #[cfg(unix)]
 use super::transports;
 use crate::directory::Consensus;
+#[cfg(unix)]
+use crate::internal::testing::ClosedPort;
 use crate::internal::{clock, outgoing};
 
 /// The variable with the arguments for the program, one in each line.
@@ -220,14 +222,10 @@ async fn does_not_start() {
 #[cfg(unix)]
 #[tokio::test]
 async fn waits_until_interrupted() {
-    // Nobody listens at these ports, but they are taken. Otherwise the proxy could get one of them, and its
-    // address would be hidden as that of a bridge.
-    let closed = [0xab, 0xcd].map(|number: u8| (tokio::net::TcpSocket::new_v4().unwrap(), number));
-    let mut lines = Vec::new();
-    for (socket, number) in &closed {
-        socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
-        lines.push(format!("{} {}", socket.local_addr().unwrap(), HEXLOWER.encode(&[*number; 20])));
-    }
+    // These ports are taken. Otherwise the proxy could get one of them, and its address would be hidden as
+    // that of a bridge.
+    let closed = [0xab, 0xcd].map(|number: u8| (ClosedPort::new(), number));
+    let lines = closed.each_ref().map(|(port, number)| format!("{} {}", port.addr(), HEXLOWER.encode(&[*number; 20])));
     let mut client = WithBridges::start(&lines, &["-dns-addr", "127.0.0.1:0"], |_, _| {});
     let proxy = client.program.read_to("Starting SOCKS5 proxy on ").await;
     let dns = client.program.read_to("\"DNS server listening\" addr=").await;

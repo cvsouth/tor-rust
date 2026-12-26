@@ -2,11 +2,12 @@ use std::iter;
 
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::join;
-use tokio::net::{TcpListener, TcpSocket};
+use tokio::net::TcpListener;
 use tracing::subscriber::DefaultGuard;
 
 use super::testing::*;
 use super::*;
+use crate::internal::testing::ClosedPort;
 use crate::link::Links;
 
 const MS: Duration = Duration::from_millis(1);
@@ -333,13 +334,11 @@ async fn gives_up_after_some_time() {
 async fn waits_if_the_program_has_died_unnoticed() {
     for accepts in [false, true] {
         let (program, supervisor) = Program::new("fake".into(), hide);
-        // Nothing listens at this address, and no other test can get it meanwhile.
-        let refusing = TcpSocket::new_v4().unwrap();
-        refusing.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let refusing = ClosedPort::new();
         let old = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let new = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = if accepts { old.local_addr() } else { refusing.local_addr() };
-        supervisor.state.send_replace(ready(addr.unwrap()));
+        let addr = if accepts { old.local_addr().unwrap() } else { refusing.addr() };
+        supervisor.state.send_replace(ready(addr));
         let restart = async {
             if accepts {
                 accept(&old).await;
@@ -355,8 +354,8 @@ async fn waits_if_the_program_has_died_unnoticed() {
     }
 }
 
-/// If the program says that it cannot connect, another attempt would not help.
-#[tokio::test(start_paused = true)]
+/// If the program says that it cannot connect, another attempt would not help. Here nobody would answer it.
+#[tokio::test]
 async fn asks_only_once_if_there_is_an_answer() {
     let (program, supervisor) = Program::new("fake".into(), hide);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -369,9 +368,7 @@ async fn asks_only_once_if_there_is_an_answer() {
         conn.write_all(&[5, 5]).await.unwrap();
         supervisor.state.send_replace(ready(listener.local_addr().unwrap()));
     };
-    let began = Instant::now();
     let (result, ()) = join!(program.connect("fake", bridge(), "", LIMIT), serve);
     let err = result.unwrap_err().to_string();
     assert_eq!(err, "pluggable transport fake: could not connect to the bridge: connection refused (SOCKS5 status 5)");
-    assert_eq!(began.elapsed(), Duration::ZERO);
 }

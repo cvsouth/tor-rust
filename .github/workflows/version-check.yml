@@ -19,8 +19,6 @@ jobs:
 
       - name: Check version bump validity
         run: |
-          git fetch origin main
-
           PR_VERSION=$(cat version | tr -d '\n')
           MAIN_VERSION=$(git show origin/main:version | tr -d '\n')
 
