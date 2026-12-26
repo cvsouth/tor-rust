@@ -1,0 +1,242 @@
+name: Release
+
+on:
+  push:
+    branches:
+      - main
+
+# Declare default permissions as read only for security
+permissions: read-all
+
+# One release at a time, so that two runs cannot pick the same version number
+# and an older commit cannot be released after a newer one.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  version:
+    name: Version
+    # Signing writes the name of the repository to a public log, and attestations need a
+    # public repository.
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    outputs:
+      next: ${{ steps.version.outputs.next }}
+      released_in: ${{ steps.version.outputs.released_in }}
+    steps:
+      - name: Wait for Test workflow to complete
+        uses: lewagon/wait-on-check-action@369769072fe522a3a8a85c03c96af1e5242a1994 # v1.9.1
+        with:
+          ref: ${{ github.sha }}
+          check-name: 'Test'
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+          wait-interval: 10
+
+      - name: Wait for CodeQL to complete successfully
+        uses: lewagon/wait-on-check-action@369769072fe522a3a8a85c03c96af1e5242a1994 # v1.9.1
+        with:
+          ref: ${{ github.sha }}
+          check-name: 'Security Scan (rust)'
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+          wait-interval: 10
+
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Get next version number
+        id: version
+        run: |
+          # The file has the first two parts of the version, and the tags count the third one.
+          base=$(tr -d '[:space:]' < version)
+          if ! echo "$base" | grep -Eq '^[0-9]+\.[0-9]+$'; then
+            echo "::error::The version file must contain a version like '0.1' or '1.0', got: '$base'"
+            exit 1
+          fi
+          latest=$(git tag -l --sort=-version:refname "v$base.*" | head -n 1)
+          if [ -z "$latest" ]; then
+            next="v$base.0"
+          else
+            next="v$base.$((${latest##*.} + 1))"
+          fi
+          echo "The next version is $next, after '${latest:-none}'"
+          echo "next=$next" >> "$GITHUB_OUTPUT"
+
+          # The newest version that already has this commit, if any
+          released_in=$(git tag -l --contains "$GITHUB_SHA" --sort=-version:refname 'v[0-9]*' | head -n 1)
+          echo "released_in=$released_in" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build (${{ matrix.name }})
+    needs: version
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      matrix:
+        include:
+          # musl makes programs that need no libraries, and so run on every distribution.
+          - { name: linux-amd64, os: ubuntu-latest, target: x86_64-unknown-linux-musl }
+          - { name: linux-arm64, os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
+          - { name: windows-amd64.exe, os: windows-latest, target: x86_64-pc-windows-msvc, flags: '-C target-feature=+crt-static' }
+          - { name: darwin-amd64, os: macos-latest, target: x86_64-apple-darwin }
+          - { name: darwin-arm64, os: macos-latest, target: aarch64-apple-darwin }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the C compiler for musl
+        if: endsWith(matrix.target, '-musl')
+        run: sudo apt-get update && sudo apt-get install --yes musl-tools
+
+      - name: Build the program
+        env:
+          TARGET: ${{ matrix.target }}
+          NAME: ${{ matrix.name }}
+          TOR_CLIENT_VERSION: ${{ needs.version.outputs.next }}
+          # The program must not depend on where it was built.
+          RUSTFLAGS: >-
+            ${{ matrix.flags }}
+            --remap-path-prefix=${{ github.workspace }}=.
+            --remap-path-prefix=${{ matrix.os == 'windows-latest' && 'C:\Users\runneradmin' || matrix.os == 'macos-latest' && '/Users/runner' || '/home/runner' }}=~
+        run: |
+          rustup target add "$TARGET"
+          cargo build --locked --release --target "$TARGET"
+          mkdir release
+          suffix=""
+          if [ "$RUNNER_OS" = Windows ]; then suffix=.exe; fi
+          cp "target/$TARGET/release/tor-client$suffix" "release/tor-client-$NAME"
+
+      - name: Run the program
+        if: matrix.name != 'darwin-amd64' # It is built on a computer with another processor
+        run: |
+          version=$("release/tor-client-$NAME" -version)
+          echo "$version"
+          [[ "$version" == *"$VERSION"* ]]
+        env:
+          NAME: ${{ matrix.name }}
+          VERSION: ${{ needs.version.outputs.next }}
+
+      - name: Keep the program for the release
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.name }}
+          path: release/*
+          if-no-files-found: error
+
+  release:
+    name: Release
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write       # Required to create releases
+      id-token: write       # Required for Sigstore OIDC keyless signing
+      attestations: write   # Required for SLSA provenance
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Get the programs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: release
+          merge-multiple: true
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Install cargo-cyclonedx
+        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: cargo-cyclonedx@0.5.10
+
+      - name: Generate SBOM
+        run: |
+          cargo cyclonedx --format json --target all --override-filename tor-client.cdx
+          mv tor-client.cdx.json release/
+
+      - name: Generate checksums
+        run: |
+          cd release
+          ls -l
+          sha256sum tor-client-{linux-amd64,linux-arm64,windows-amd64.exe,darwin-amd64,darwin-arm64} tor-client.cdx.json > checksums.txt
+
+      - name: Sign the checksums and the programs with Cosign
+        run: |
+          for file in release/checksums.txt release/tor-client-*; do
+            cosign sign-blob "$file" --yes --bundle "$file.sigstore.json"
+          done
+
+      - name: Generate SLSA provenance attestations
+        id: attest
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: 'release/tor-client-linux-amd64,release/tor-client-linux-arm64,release/tor-client-windows-amd64.exe,release/tor-client-darwin-amd64,release/tor-client-darwin-arm64'
+
+      - name: Extract DSSE envelope as .intoto.jsonl
+        run: |
+          # Scorecard's releasesHaveProvenance probe recognises .intoto.jsonl on
+          # release assets. attest-build-provenance emits a Sigstore bundle;
+          # extract its DSSE envelope into the wire format Scorecard expects.
+          jq -c '.dsseEnvelope' "${{ steps.attest.outputs.bundle-path }}" \
+            > release/tor-client.intoto.jsonl
+
+      - name: Create Release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          tag: ${{ needs.version.outputs.next }}
+          released_in: ${{ needs.version.outputs.released_in }}
+        run: |
+          # Repeating an older run would publish its code again, as the newest version.
+          # Only a tag on this very commit that got no release does not count.
+          if [ -n "$released_in" ]; then
+            if [ "$(git rev-parse "$released_in^{commit}")" != "$GITHUB_SHA" ] || gh release view "$released_in" > /dev/null; then
+              echo "::notice::$GITHUB_SHA is already part of $released_in. Nothing to release."
+              exit 0
+            fi
+          fi
+
+          # Skip if another workflow run already created this release
+          existing=$(gh release view "$tag" --json isDraft,author,apiUrl,createdAt,assets \
+            --jq '"\(.isDraft) \(.author.login) \(.apiUrl) \(.createdAt) \(.assets | length)"' 2> /dev/null) || existing=""
+          read -r is_draft author url created files <<< "$existing"
+          if [ "$is_draft" = "false" ]; then
+            echo "Release $tag already exists, skipping."
+            exit 0
+          fi
+
+          # A run that was stopped while it was publishing leaves a draft without a
+          # tag. Every later run would find it and skip. Runs do not overlap, so
+          # nothing needs it any more. A draft made by a person is not touched.
+          if [ "$is_draft" = "true" ]; then
+            remote_tag=$(git ls-remote origin "refs/tags/$tag")
+            if [ -n "$remote_tag" ] || [ "$author" != "github-actions[bot]" ]; then
+              echo "::error::There is a draft of $tag by $author, tag on GitHub: '${remote_tag:-none}'. Publish or delete it, then run this again."
+              exit 1
+            fi
+            gh api --method DELETE "$url"
+            echo "::warning::Deleted a draft of $tag that a stopped run left behind: $url, created $created, $files files."
+          fi
+
+          # GitHub does not let this token tag a commit whose workflow files differ
+          # from those on main. If main has moved on that far, leave the release to
+          # the run for the newer commit.
+          git fetch --quiet origin main
+          changed=$(git diff --name-only "$GITHUB_SHA" FETCH_HEAD -- .github/workflows)
+          if [ -n "$changed" ]; then
+            echo "::notice::Workflow files have changed on main since $GITHUB_SHA. The run for the newer commit will release."
+            exit 0
+          fi
+
+          # Create release with GitHub CLI and auto-generated release notes
+          gh release create "$tag" --target "$GITHUB_SHA" --title "$tag" --generate-notes release/*

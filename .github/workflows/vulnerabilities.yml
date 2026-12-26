@@ -1,0 +1,30 @@
+name: Known Vulnerabilities
+
+# A flaw in a dependency can become known while nothing changes here. This finds it
+# without waiting for the next push or pull request.
+on:
+  schedule:
+    - cron: '30 5 * * *'  # Daily at 5:30 AM UTC
+  workflow_dispatch:
+
+# Declare default permissions as read only
+permissions: read-all
+
+jobs:
+  advisories:
+    name: cargo-deny
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: cargo-deny@0.22.3
+
+      - name: Run cargo-deny
+        run: cargo deny --locked check advisories

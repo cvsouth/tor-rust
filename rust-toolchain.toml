@@ -1,0 +1,6 @@
+# What the checks and the releases use. The library and the program can be built with any version from
+# rust-version in Cargo.toml on.
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+components = ["clippy", "rustfmt"]

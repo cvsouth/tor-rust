@@ -1,0 +1,110 @@
+name: tests
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+# Declare default permissions as read only
+permissions: read-all
+
+jobs:
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Cache dependencies
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          target
+        key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+        restore-keys: |
+          ${{ runner.os }}-cargo-
+
+    - name: Install tools
+      uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+      with:
+        tool: cargo-deny@0.22.3,cargo-llvm-cov@0.9.4,typos@1.53.0
+
+    - name: Check LICENSE file exists
+      run: test -f LICENSE
+
+    - name: Check the format
+      run: cargo fmt --check
+
+    - name: Run Clippy
+      run: cargo clippy --locked --all-targets -- -D warnings
+
+    - name: Run Clippy on the library alone
+      run: cargo clippy --locked --lib --no-default-features -- -D warnings
+
+    - name: Build the documentation
+      run: cargo doc --locked --no-deps
+      env:
+        RUSTDOCFLAGS: -D warnings
+
+    # Known vulnerabilities, licenses, and where the dependencies come from
+    - name: Check the dependencies
+      run: cargo deny --locked check
+
+    - name: Check the spelling
+      run: typos
+
+    - name: Run tests with coverage
+      run: |
+        rustup component add llvm-tools
+        # The program counts as little as the examples. It is tested too.
+        cargo llvm-cov --locked --ignore-filename-regex 'src/(client/|main\.rs)' --fail-under-lines 50
+
+    - name: Run the examples in the documentation
+      run: cargo test --locked --doc
+
+    - name: Run the tests that use the Tor network
+      run: cargo test --locked -- --ignored
+
+  # These jobs run beside Test. They leave out the tests that need the live Tor network.
+  platforms:
+    name: Tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Run tests
+      run: cargo test --locked
+
+    - name: Run Clippy
+      run: cargo clippy --locked --all-targets -- -D warnings
+
+  oldest:
+    name: Oldest Rust version
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Check with the version that Cargo.toml promises
+      run: |
+        version=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)
+        rustup toolchain install "$version" --profile minimal
+        cargo "+$version" check --locked

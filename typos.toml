@@ -1,0 +1,9 @@
+[files]
+extend-exclude = ["testdata/"]
+
+[default.extend-words]
+# Mistakes that the tests make on purpose
+dscriptor = "dscriptor"
+verison = "verison"
+# In a certificate
+Fnd = "Fnd"
