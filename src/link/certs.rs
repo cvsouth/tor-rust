@@ -110,7 +110,7 @@ pub(super) fn ed25519_identity(certs: &Certs<'_>, tls_cert: &[u8], now: Timestam
 /// proved: that shows where the link leads to, and the certificates here that this identity
 /// belongs to the RSA one. The errors do not have the identity, as that of a bridge is a
 /// secret.
-fn rsa_identity(certs: &Certs<'_>, ed25519: &[u8; 32], now: Timestamp) -> Result<[u8; 20]> {
+pub(super) fn rsa_identity(certs: &Certs<'_>, ed25519: &[u8; 32], now: Timestamp) -> Result<[u8; 20]> {
     let cert = find(certs, cert_type::RSA_IDENTITY)
         .and_then(|cert| SelfSigned::parse(cert).ok())
         .ok_or(Error::msg("no readable certificate with an RSA identity"))?;
@@ -214,13 +214,44 @@ impl Relay {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, fuzzing))]
 pub(super) mod testing {
+    use data_encoding::{BASE64, HEXLOWER};
     use rsa::{Pkcs1v15Sign, PrivateKey};
     use sha1::Sha1;
 
     use super::*;
     use crate::internal::rsa_key::testing::{public_der, sign};
+
+    // The certificates for the RSA identity of a relay in a private test network, as C Tor
+    // 0.4.9.18 sent them at CTOR_TIME, and the identities in its fingerprint files.
+    const CTOR_CERT_2: &str = concat!(
+        "MIIBvjCCASegAwIBAgIJAMWhYb7JEyJrMA0GCSqGSIb3DQEBCwUAMCExHzAdBgNVBAMMFnd3dy5wZm93aXNrbHZj",
+        "c2RyZC5jb20wHhcNMjYxMjExMDAwMDAwWhcNMjcxMjExMDAwMDAwWjAhMR8wHQYDVQQDDBZ3d3cucGZvd2lza2x2Y3NkcmQu",
+        "Y29tMIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDMRICAZBBoqv1JeoJcPiCPSJ7Aqjx6IH7wHls5kRCieFEHFSuW56Mc",
+        "paTi4DH6K8lOj5nIepyqJmj5QoSQyEDC0zNzduhtX1CSpqTNe6/0ac8HeJLIBclp2ADmoaM3rboJ3Yc28fPq9cYKDRC92obT",
+        "zaEAD8iXneQFfnT7nTCA/QIDAQABMA0GCSqGSIb3DQEBCwUAA4GBAMDPKANWAdbBJ6MTH390CGI7aeZFNn2lSh65ej8Kaii5",
+        "ZuEk3Drj1nN/bNAhLT9bUjoL/0hJG6Cbfphntxk/m3jUy0MZKX/BqG9h1Xiro+LhqIkHZJvyE4hI1E3lf/3mYNDGrJlEcXVV",
+        "Wq6F8z4OpNpCbHoknEM15XRjFpGeF9rC"
+    );
+    const CTOR_CERT_7: &str = concat!(
+        "pxs9z3cE7sjSffPfdzLLO8hs8PkGCWa0fmGq1oZjCXgAB6/jgHYwrOocu5HIxFxoaNFXIlNPJDWUUM2F98z9iW4/",
+        "dw8HQqiLYCoryl9YXMycolloZAAIMH9/mM92orWSMP6aRIe4PjLaotGhPr5+msbIqMQw/qWEqQntlMc8DCWZtHmCKDQMGwPJ",
+        "XmM9H7aO6IgWh5wjbOBClqPHFuvpFQ/JCZx8"
+    );
+    const CTOR_RSA: &str = "a26e7578e9d0441bb80263c53024b95bc4063c51";
+    const CTOR_ED25519: &str = "a71b3dcf7704eec8d27df3df7732cb3bc86cf0f9060966b47e61aad686630978";
+    const CTOR_TIME: i64 = 1798073422;
+
+    /// Returns the payload of a CERTS cell with these certificates, the Ed25519 identity, the time,
+    /// and the RSA identity that they prove.
+    pub(crate) fn ctor_certs() -> (Vec<u8>, [u8; 32], Timestamp, [u8; 20]) {
+        let decode = |cert: &str| BASE64.decode(cert.as_bytes()).unwrap();
+        let payload = certs_payload(&[(2, decode(CTOR_CERT_2)), (7, decode(CTOR_CERT_7))]);
+        let ed25519 = HEXLOWER.decode(CTOR_ED25519.as_bytes()).unwrap().try_into().unwrap();
+        let rsa = HEXLOWER.decode(CTOR_RSA.as_bytes()).unwrap().try_into().unwrap();
+        (payload, ed25519, Timestamp::from_second(CTOR_TIME).unwrap(), rsa)
+    }
 
     /// Returns the payload of a CERTS cell.
     pub(crate) fn certs_payload(certs: &[(u8, Vec<u8>)]) -> Vec<u8> {
@@ -282,7 +313,6 @@ pub(super) mod testing {
 
 #[cfg(test)]
 mod tests {
-    use data_encoding::{BASE64, HEXLOWER};
     use ed25519_dalek::SigningKey;
     use jiff::ToSpan;
     use rsa::PrivateKey;
@@ -292,66 +322,10 @@ mod tests {
     use crate::internal::rsa_key::testing::{private_key, public_der};
     use crate::internal::torcert::testing::{build, build_with_key};
 
-    // The certificates for the RSA identity of a relay in a private test network, as C Tor
-    // 0.4.9.18 sent them at CTOR_TIME, and the identities in its fingerprint files.
-    const CTOR_CERT_2: &str = concat!(
-        "MIIBvjCCASegAwIBAgIJAMWhYb7JEyJrMA0GCSqGSIb3DQEBCwUAMCExHzAdBgNVBAMMFnd3dy5wZm93aXNrbHZj",
-        "c2RyZC5jb20wHhcNMjYxMjExMDAwMDAwWhcNMjcxMjExMDAwMDAwWjAhMR8wHQYDVQQDDBZ3d3cucGZvd2lza2x2Y3NkcmQu",
-        "Y29tMIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDMRICAZBBoqv1JeoJcPiCPSJ7Aqjx6IH7wHls5kRCieFEHFSuW56Mc",
-        "paTi4DH6K8lOj5nIepyqJmj5QoSQyEDC0zNzduhtX1CSpqTNe6/0ac8HeJLIBclp2ADmoaM3rboJ3Yc28fPq9cYKDRC92obT",
-        "zaEAD8iXneQFfnT7nTCA/QIDAQABMA0GCSqGSIb3DQEBCwUAA4GBAMDPKANWAdbBJ6MTH390CGI7aeZFNn2lSh65ej8Kaii5",
-        "ZuEk3Drj1nN/bNAhLT9bUjoL/0hJG6Cbfphntxk/m3jUy0MZKX/BqG9h1Xiro+LhqIkHZJvyE4hI1E3lf/3mYNDGrJlEcXVV",
-        "Wq6F8z4OpNpCbHoknEM15XRjFpGeF9rC"
-    );
-    const CTOR_CERT_7: &str = concat!(
-        "pxs9z3cE7sjSffPfdzLLO8hs8PkGCWa0fmGq1oZjCXgAB6/jgHYwrOocu5HIxFxoaNFXIlNPJDWUUM2F98z9iW4/",
-        "dw8HQqiLYCoryl9YXMycolloZAAIMH9/mM92orWSMP6aRIe4PjLaotGhPr5+msbIqMQw/qWEqQntlMc8DCWZtHmCKDQMGwPJ",
-        "XmM9H7aO6IgWh5wjbOBClqPHFuvpFQ/JCZx8"
-    );
-    const CTOR_RSA: &str = "a26e7578e9d0441bb80263c53024b95bc4063c51";
-    const CTOR_ED25519: &str = "a71b3dcf7704eec8d27df3df7732cb3bc86cf0f9060966b47e61aad686630978";
-    const CTOR_TIME: i64 = 1798073422;
-
-    /// Returns the payload of a CERTS cell with these certificates.
-    fn ctor_certs() -> (Vec<u8>, [u8; 32], Timestamp) {
-        let decode = |cert: &str| BASE64.decode(cert.as_bytes()).unwrap();
-        let payload = certs_payload(&[(2, decode(CTOR_CERT_2)), (7, decode(CTOR_CERT_7))]);
-        let ed25519 = HEXLOWER.decode(CTOR_ED25519.as_bytes()).unwrap().try_into().unwrap();
-        (payload, ed25519, Timestamp::from_second(CTOR_TIME).unwrap())
-    }
-
     #[test]
     fn rsa_identity_of_ctor() {
-        let (payload, ed25519, now) = ctor_certs();
-        let id = rsa_identity(&parse_certs_cell(&payload).unwrap(), &ed25519, now).unwrap();
-        assert_eq!(HEXLOWER.encode(&id), CTOR_RSA);
-    }
-
-    /// Nobody can prove an RSA identity by changing certificates that are for another one.
-    #[test]
-    fn changed_certificates_prove_nothing() {
-        use rand::{RngExt, SeedableRng, rngs::StdRng};
-        let (good, ed25519, now) = ctor_certs();
-        let mut rng = StdRng::seed_from_u64(1);
-        let mut refused = 0;
-        for _ in 0..3000 {
-            let mut payload = good.clone();
-            for _ in 0..rng.random_range(1..4) {
-                let at = rng.random_range(0..payload.len());
-                match rng.random_range(0..4) {
-                    0 => payload[at] = rng.random(),
-                    1 => payload[at] ^= 1 << rng.random_range(0..8),
-                    2 => drop(payload.remove(at)),
-                    _ => payload.insert(at, rng.random()),
-                }
-            }
-            let result = parse_certs_cell(&payload).and_then(|certs| rsa_identity(&certs, &ed25519, now));
-            match result {
-                Ok(id) => assert_eq!(HEXLOWER.encode(&id), CTOR_RSA),
-                Err(_) => refused += 1,
-            }
-        }
-        assert!(refused > 2500, "refused {refused} of 3000");
+        let (payload, ed25519, now, id) = ctor_certs();
+        assert_eq!(rsa_identity(&parse_certs_cell(&payload).unwrap(), &ed25519, now).unwrap(), id);
     }
 
     /// Which certificates prove an RSA identity.

@@ -121,28 +121,21 @@ impl Command {
     }
 }
 
-#[cfg(test)]
-mod tests {
+#[cfg(any(test, fuzzing))]
+pub(super) mod testing {
     use std::sync::LazyLock;
 
-    use rand::RngExt;
     use regex::Regex;
 
     use super::*;
 
-    const MAX: usize = 10_000_000;
-    const SIGNATURE: &str = "directory-signature C D\nnew signature\nend\n";
+    pub(super) const MAX: usize = 10_000_000;
 
     /// Returns a diff with these commands from a consensus with this signed part to another one.
-    fn diff(signed: &str, to: &str, commands: &str) -> String {
+    pub(super) fn diff(signed: &str, to: &str, commands: &str) -> String {
         let hash = |text: &str| HEXUPPER_PERMISSIVE.encode(&Sha3_256::digest(text));
         let header = str::from_utf8(HEADER).unwrap();
         format!("{header}hash {} {}\n{commands}", hash(signed), hash(to).to_lowercase())
-    }
-
-    /// Returns the signed part of a consensus that has `n` lines before the signatures.
-    fn numbered(n: usize) -> String {
-        (1..=n).map(|i| format!("line {i}\n")).collect::<String>() + "directory-signature "
     }
 
     /// Does the same as [`edit`], to check it. It is slow and simple: it keeps all lines in a
@@ -176,7 +169,9 @@ mod tests {
         Some(lines.concat())
     }
 
-    fn check(signed: &str, commands: &str) -> Option<String> {
+    /// Applies the commands to a consensus with this signed part. Returns the result, if they are
+    /// right.
+    pub(crate) fn check(signed: &str, commands: &str) -> Option<String> {
         let want = model(&[signed, "\n\n"].concat(), commands);
         // A server can have the hash of the result fit, so the commands have to be refused on
         // their own.
@@ -188,6 +183,21 @@ mod tests {
             Err(err) => assert!(want.is_none() && err.is::<BadDiff>(), "{signed:?} {commands:?}: {err}"),
         }
         want
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rand::RngExt;
+
+    use super::testing::*;
+    use super::*;
+
+    const SIGNATURE: &str = "directory-signature C D\nnew signature\nend\n";
+
+    /// Returns the signed part of a consensus that has `n` lines before the signatures.
+    fn numbered(n: usize) -> String {
+        (1..=n).map(|i| format!("line {i}\n")).collect::<String>() + "directory-signature "
     }
 
     #[test]

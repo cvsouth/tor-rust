@@ -40,13 +40,18 @@ jobs:
       run: test -f LICENSE
 
     - name: Check the format
-      run: cargo fmt --check
+      run: cargo fmt --all --check
 
     - name: Run Clippy
       run: cargo clippy --locked --all-targets -- -D warnings
 
     - name: Run Clippy on the library alone
       run: cargo clippy --locked --lib --no-default-features -- -D warnings
+
+    - name: Run Clippy on the fuzzer
+      run: cargo clippy --locked --package tor-rust-fuzz -- -D warnings
+      env:
+        RUSTFLAGS: --cfg fuzzing
 
     - name: Build the documentation
       run: cargo doc --locked --no-deps

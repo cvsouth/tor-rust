@@ -9,10 +9,12 @@ mod cache;
 mod consensus;
 mod diff;
 mod fetch;
+#[cfg(any(test, fuzzing))]
+pub(crate) mod fuzz;
 mod key_cert;
 mod microdesc;
 mod policy;
-#[cfg(test)]
+#[cfg(any(test, fuzzing))]
 pub(crate) mod testing;
 #[cfg(test)]
 mod tests;

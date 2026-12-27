@@ -115,10 +115,6 @@ pub(super) async fn read(conn: &mut (impl AsyncBufRead + AsyncWrite + Unpin)) ->
 mod tests {
     use std::fmt::Write;
 
-    use rand::rngs::StdRng;
-    use rand::seq::IndexedRandom;
-    use rand::{RngExt, SeedableRng};
-
     use super::super::testing::*;
     use super::*;
 
@@ -302,43 +298,5 @@ mod tests {
         ] {
             assert_eq!(protocol.answer(reply, addr), want, "{protocol:?} {reply:?} {addr:?}");
         }
-    }
-
-    /// Nothing that an application sends makes the server panic, or ask for a host that is none.
-    #[tokio::test]
-    async fn random_requests_are_harmless() {
-        let seeds = [
-            v5(1, &name("name.example"), 80),
-            v5(1, &[1, 192, 0, 2, 1], 80),
-            v5(0xF0, &name("name.onion"), 80),
-            socks5(Some(("me", "<torS0X>0")), 1, &name("name.onion.example"), 80).0,
-            socks4(1, "me", "name.onion"),
-            b"CONNECT name.onion:80 HTTP/1.1\r\nHost: a\r\n\r\n".to_vec(),
-            b"POST http://a:b@name.example/a#b HTTP/1.1\r\nContent-Length: 4\r\nConnection: a, b\r\n\r\nbody".to_vec(),
-        ];
-        let mut rng = StdRng::seed_from_u64(1);
-        let mut accepted = 0;
-        for i in 0..20_000 {
-            let mut sent = seeds[i % seeds.len()].clone();
-            for _ in 0..rng.random_range(1..4) {
-                let at = rng.random_range(0..sent.len());
-                match rng.random_range(0..4) {
-                    0 => sent[at] = rng.random(),
-                    1 => sent[at] = *b"\0\x01\x05 .:/@[]\r\n%#".choose(&mut rng).unwrap(),
-                    2 => sent.insert(at, rng.random()),
-                    _ => _ = sent.remove(at),
-                }
-            }
-            let Ok(request) = read_request(&sent).await.0 else { continue };
-            accepted += 1;
-            let host = request.host.to_string();
-            if !matches!(request.host, Host::Addr(_)) {
-                assert!(host.bytes().all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c)), "{host:?}");
-                assert!(sent.to_ascii_lowercase().windows(host.len()).any(|part| part == host.as_bytes()), "{host:?}");
-            }
-            let is_onion = host.trim_end_matches('.').ends_with(".onion");
-            assert_eq!(matches!(request.host, Host::Onion(_)), is_onion, "{host:?}");
-        }
-        assert!(accepted > 1000, "only {accepted} requests were accepted");
     }
 }

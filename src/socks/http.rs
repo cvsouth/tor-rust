@@ -327,10 +327,6 @@ fn error(status: &str, connect: bool) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
-    use rand::rngs::StdRng;
-    use rand::seq::IndexedRandom;
-    use rand::{RngExt, SeedableRng};
-
     use super::super::testing::read_request;
     use super::*;
 
@@ -652,90 +648,5 @@ mod tests {
         ] {
             assert_eq!(read_answer(answer).await, (lines(before), false));
         }
-    }
-
-    /// Whatever comes, a site gets one request that is for it, with nothing in it that is meant for
-    /// the proxy, and an application one answer.
-    #[tokio::test]
-    async fn random_heads_are_harmless() {
-        const PARTS: [&str; 34] = [
-            "\r\n",
-            "\r\n",
-            "\r\n",
-            "\n",
-            "\r",
-            " ",
-            "\t",
-            "\0",
-            ":",
-            ": ",
-            ",",
-            "close",
-            "Host",
-            "host: b",
-            "Connection: ",
-            "Proxy-",
-            "Tor-",
-            "X-Tor-A: b",
-            "Content-Length: 4",
-            "Transfer-Encoding: chunked",
-            "Proxy-Authorization: a",
-            "Keep-Alive",
-            "a",
-            "GET http://b/ HTTP/1.1",
-            "HTTP/1.1 200 OK",
-            "HTTP/1.1 101 A",
-            "@",
-            "#",
-            "?",
-            "/",
-            "\\",
-            "name.onion",
-            "\u{ff}",
-            "\u{85}",
-        ];
-        let mut rng = StdRng::seed_from_u64(1);
-        let mut accepted = [0; 2];
-        let valid = [r"^GET /[^ ]* HTTP/1\.1", r"^HTTP/1\.1 200 [^\r\n]*"]
-            .map(|first| regex(&format!(r"{first}\r\n([!-9;-~]+:[^\r\n\x00]*\r\n)*\r\n$")));
-        for i in 0..10_000 {
-            let len = rng.random_range(0..12);
-            let mut text = || (0..len).map(|_| *PARTS.choose(&mut rng).unwrap()).collect::<String>();
-            let is_request = i % 2 == 0;
-            let head = if is_request {
-                let sent = format!(
-                    "GET http://a.example{} HTTP/1.1\r\n{}\r\n\r\n",
-                    if i % 4 == 0 { text() } else { String::new() },
-                    text()
-                );
-                let Ok(request) = read_request(&encode(&sent)).await.0 else { continue };
-                let Protocol::HttpForward { head, .. } = request.protocol else { panic!("{sent:?}") };
-                let port = if request.port == 80 { String::new() } else { format!(":{}", request.port) };
-                let head = decode(&head);
-                let host = format!("\r\nHost: {}{port}\r\n", request.host);
-                assert!(head.starts_with("GET /") && head.contains(&host), "{head:?}");
-                assert_eq!(head.to_lowercase().matches("\nhost:").count(), 1, "{head:?}");
-                assert!(
-                    !head.to_lowercase().contains("\ntor-") && !head.to_lowercase().contains("\nx-tor-"),
-                    "{head:?}"
-                );
-                head
-            } else {
-                let answer = encode(&format!(
-                    "HTTP/1.1 200 {}\r\n{}\r\n\r\n",
-                    if i % 4 == 1 { text() } else { String::new() },
-                    text()
-                ));
-                let Ok((head, true)) = read_answer_head(&mut &answer[..]).await else { continue };
-                decode(&head)
-            };
-            accepted[i % 2] += 1;
-            assert!(valid[i % 2].is_match(&head), "{head:?}");
-            let lower = head.to_lowercase();
-            let connection: Vec<_> = lower.lines().filter(|line| line.starts_with("connection:")).collect();
-            assert_eq!(connection, ["connection: close"], "{head:?}");
-            assert!(!lower.contains("\nproxy-") && !lower.contains("\nkeep-alive:"), "{head:?}");
-        }
-        assert!(accepted.iter().all(|accepted| *accepted > 200), "only {accepted:?} were accepted");
     }
 }

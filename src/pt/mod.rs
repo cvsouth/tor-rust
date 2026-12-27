@@ -2,6 +2,8 @@
 //! lyrebird for obfs4. It starts them and connects through them by the "managed proxy" protocol
 //! of pt-spec, version 1, as C Tor does.
 
+#[cfg(any(test, fuzzing))]
+pub(crate) mod fuzz;
 mod process;
 mod protocol;
 mod socks;

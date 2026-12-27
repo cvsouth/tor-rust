@@ -5,6 +5,8 @@
 mod bulk;
 mod certs;
 mod conn;
+#[cfg(any(test, fuzzing))]
+pub(crate) mod fuzz;
 mod links;
 mod padding;
 #[cfg(test)]

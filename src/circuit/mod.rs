@@ -4,6 +4,8 @@
 //! has [streams](crate::stream).
 
 mod crypto;
+#[cfg(any(test, fuzzing))]
+pub(crate) mod fuzz;
 pub(crate) mod relay;
 mod setup;
 #[cfg(test)]

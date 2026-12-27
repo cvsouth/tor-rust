@@ -48,7 +48,7 @@ impl RsaKey {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, fuzzing))]
 pub(crate) mod testing {
     use std::sync::Mutex;
 

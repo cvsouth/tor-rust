@@ -6,8 +6,8 @@ A complete Tor client implementation in Rust, ported from [tor-go](https://githu
 
 All checks in `.github/workflows/test.yml` must pass before any changes are considered complete. This includes:
 
-- `cargo fmt --check`: all files formatted
-- `cargo clippy`: no warnings, neither with `--all-targets` nor for the library alone (`--lib --no-default-features`)
+- `cargo fmt --all --check`: all files formatted
+- `cargo clippy`: no warnings with `--all-targets`, for the library alone (`--lib --no-default-features`) and for the fuzzer (`RUSTFLAGS="--cfg fuzzing"`, `--package tor-rust-fuzz`)
 - `cargo doc --no-deps`: no warnings
 - `cargo deny check`: no known vulnerabilities, and only the licenses in `deny.toml`
 - `typos`: no misspellings

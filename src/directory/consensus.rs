@@ -68,7 +68,7 @@ impl Consensus {
         Ok(Consensus { document, signed, ..consensus })
     }
 
-    fn parse(signed: &str) -> Result<Consensus> {
+    pub(super) fn parse(signed: &str) -> Result<Consensus> {
         let mut consensus = Consensus::default();
         let mut relay: Option<Relay> = None; // The one that the items are about
         for item in items(signed) {

@@ -28,7 +28,7 @@ impl KeyCert {
     /// Reads certificates that follow each other. It leaves out those that are not valid now, and
     /// those that are not from an authority.
     pub fn parse_all(documents: &[u8]) -> Vec<KeyCert> {
-        #[cfg(test)]
+        #[cfg(any(test, fuzzing))]
         if documents == super::testing::KEY_CERTS.as_bytes() {
             return super::testing::key_certs();
         }
@@ -112,39 +112,36 @@ pub async fn fetch_key_certs(circuit: &Arc<Circuit>) -> Result<Vec<KeyCert>> {
     }
 }
 
-#[cfg(test)]
-mod tests {
+#[cfg(any(test, fuzzing))]
+pub(super) mod testing {
     use data_encoding::HEXUPPER;
-    use jiff::ToSpan;
     use rsa::PrivateKey;
 
     use super::*;
     use crate::internal::document::testing::object;
     use crate::internal::rsa_key::testing::{private_key, public_der, sign};
 
-    /// One that a directory authority has published. It is valid until 2027-04-21.
-    const REAL: &str = include_str!("../../testdata/keycert.txt");
-
-    fn id(key: &PrivateKey) -> [u8; 20] {
+    pub(crate) fn id(key: &PrivateKey) -> [u8; 20] {
         Sha1::digest(public_der(key)).into()
     }
 
     /// What a certificate is made of. The keys are numbers of [`private_key`].
-    struct Test {
-        identity: usize,
-        signing: usize,
+    pub(crate) struct TestCert {
+        pub(crate) identity: usize,
+        pub(crate) signing: usize,
         /// Signs instead of the identity.
-        certifier: usize,
+        pub(crate) certifier: usize,
         /// Signs instead of the key that is certified.
-        crosscertifier: usize,
+        pub(crate) crosscertifier: usize,
         /// Changes the text before it is signed.
-        replace: (&'static str, String),
+        pub(crate) replace: (&'static str, String),
     }
 
-    const GOOD: Test = Test { identity: 0, signing: 1, certifier: 0, crosscertifier: 1, replace: ("", String::new()) };
+    pub(crate) const GOOD: TestCert =
+        TestCert { identity: 0, signing: 1, certifier: 0, crosscertifier: 1, replace: ("", String::new()) };
 
-    impl Test {
-        fn text(&self) -> String {
+    impl TestCert {
+        pub(crate) fn text(&self) -> String {
             let (identity, signing) = (private_key(self.identity), private_key(self.signing));
             let crosscert = sign(&private_key(self.crosscertifier), &id(&identity));
             let text = format!(
@@ -160,18 +157,34 @@ mod tests {
             let signature = sign(&private_key(self.certifier), &Sha1::digest(&text));
             text + &object("SIGNATURE", &signature)
         }
-
-        fn parse(&self) -> Result<KeyCert> {
-            parse_text(&self.text())
-        }
     }
 
-    fn now() -> Timestamp {
+    pub(crate) fn now() -> Timestamp {
         "2026-06-01T00:00:00Z".parse().unwrap()
     }
 
-    fn is_authority(id: &[u8; 20]) -> bool {
+    pub(crate) fn is_authority(id: &[u8; 20]) -> bool {
         [0, 2].iter().any(|key| self::id(&private_key(*key)) == *id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use data_encoding::HEXUPPER;
+    use jiff::ToSpan;
+
+    use super::testing::*;
+    use super::*;
+    use crate::internal::document::testing::object;
+    use crate::internal::rsa_key::testing::{private_key, public_der};
+
+    /// One that a directory authority has published. It is valid until 2027-04-21.
+    const REAL: &str = include_str!("../../testdata/keycert.txt");
+
+    impl TestCert {
+        fn parse(&self) -> Result<KeyCert> {
+            parse_text(&self.text())
+        }
     }
 
     fn parse_text(text: &str) -> Result<KeyCert> {
@@ -186,7 +199,7 @@ mod tests {
         // Some versions of C Tor use this label.
         let other_label = GOOD.text().replace("ID SIGNATURE", "SIGNATURE");
         assert!(parse_text(&other_label).unwrap_err().to_string().contains("dir-key-certification"), "it is signed");
-        let other_label = Test { replace: ("-----BEGIN ID SIGNATURE", "-----BEGIN SIGNATURE".into()), ..GOOD };
+        let other_label = TestCert { replace: ("-----BEGIN ID SIGNATURE", "-----BEGIN SIGNATURE".into()), ..GOOD };
         assert!(other_label.parse().is_err(), "begins and ends with other labels");
     }
 
@@ -211,13 +224,13 @@ mod tests {
         assert_eq!(KeyCert::parse_all(REAL.as_bytes()).len(), 1);
         assert!(GOOD.parse().is_ok() && KeyCert::parse_all(GOOD.text().as_bytes()).is_empty(), "no real authority");
         for (name, test) in [
-            ("signed with another key", Test { certifier: 1, ..GOOD }),
-            ("signing key of somebody else", Test { crosscertifier: 0, ..GOOD }),
-            ("not from an authority", Test { identity: 1, certifier: 1, ..GOOD }),
+            ("signed with another key", TestCert { certifier: 1, ..GOOD }),
+            ("signing key of somebody else", TestCert { crosscertifier: 0, ..GOOD }),
+            ("not from an authority", TestCert { identity: 1, certifier: 1, ..GOOD }),
         ] {
             assert!(test.parse().is_err(), "{name}");
         }
-        let another = Test { signing: 3, crosscertifier: 3, ..GOOD }.text();
+        let another = TestCert { signing: 3, crosscertifier: 3, ..GOOD }.text();
         let key =
             |text: &str| text.split_once("dir-signing-key\n").unwrap().1.split_once("dir-key-c").unwrap().0.to_string();
         let good = GOOD.text();
@@ -236,7 +249,7 @@ mod tests {
 
     #[test]
     fn refuses_malformed_certificates() {
-        let replace = |old, new: &str| Test { replace: (old, new.into()), ..GOOD };
+        let replace = |old, new: &str| TestCert { replace: (old, new.into()), ..GOOD };
         let fingerprint = format!("fingerprint {}\n", HEXUPPER.encode(&id(&private_key(0))));
         let der = object("RSA PUBLIC KEY", &public_der(&private_key(1)));
         for (name, test) in [
@@ -269,8 +282,8 @@ mod tests {
 
     #[test]
     fn reads_many_certificates() {
-        let second = Test { identity: 2, certifier: 2, ..GOOD }.text();
-        let expired = Test { replace: ("expires 2027", "expires 2025".into()), ..GOOD }.text();
+        let second = TestCert { identity: 2, certifier: 2, ..GOOD }.text();
+        let expired = TestCert { replace: ("expires 2027", "expires 2025".into()), ..GOOD }.text();
         let read = |text: &str| -> Vec<_> {
             parse_all(text.as_bytes(), now(), is_authority).iter().map(|cert| cert.authority).collect()
         };
@@ -280,7 +293,8 @@ mod tests {
         assert!(read("").is_empty() && read("junk").is_empty() && read("dir-key-certificate-version 3\n").is_empty());
 
         let padding = "x".repeat(MAX_CERT);
-        let long = Test { replace: ("dir-key-published", format!("x {padding}\ndir-key-published")), ..GOOD }.text();
+        let long =
+            TestCert { replace: ("dir-key-published", format!("x {padding}\ndir-key-published")), ..GOOD }.text();
         assert_eq!(read(&[&long, &second[..]].concat()), ids[1..], "a certificate can be too long");
     }
 

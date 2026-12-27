@@ -1,11 +1,9 @@
 //! The DNS server.
 
-use rand::rngs::StdRng;
-use rand::{RngExt, SeedableRng};
 use tokio::time::Instant;
 
 use super::super::dns::{Lookup, MAX_QUESTIONS, Questions};
-use super::super::dns_message::{A, AAAA, Answer, HTTPS, PTR, Question, SVCB};
+use super::super::dns_message::{A, AAAA, Answer, HTTPS, PTR, SVCB};
 use super::super::exits::DNS_ISOLATION;
 use super::super::testing::*;
 use super::super::*;
@@ -471,53 +469,4 @@ async fn questions_arrive_at_a_socket() {
     assert_eq!(server.inner.questions.available_permits(), MAX_QUESTIONS);
     assert_eq!(log.lines("WARN"), [""; 0]);
     assert_eq!(log.lines("INFO"), [format!("INFO DNS server listening addr={addr}")]);
-}
-
-/// Whatever is asked, no exit learns a name that it must not, and an answer is about the question.
-#[tokio::test]
-async fn random_questions_are_harmless() {
-    let onion = "a".repeat(56);
-    let seeds = [
-        question(1, "wWw.example", A),
-        question(1, "www.Name.Onion", AAAA),
-        message(1, b"\x0aname.onion\0", A),
-        question(1, "name.onion\0", A),
-        question(1, &format!("{onion}.onion.example"), A),
-        question(1, "a.0.8.e.f.ip6.arpa", PTR),
-        question(1, "1.2.0.192.in-addr.arpa", PTR),
-        question(1, &format!("{}ip6.arpa", "1.".repeat(32)), PTR),
-    ];
-    let answer = Answer::Addrs(vec!["2001:db8::1".parse().unwrap(), "192.0.2.1".parse().unwrap()]);
-    let mut rng = StdRng::seed_from_u64(1);
-    let mut lookups = 0;
-    for i in 0..20_000 {
-        let mut sent = seeds[i % seeds.len()].clone();
-        for _ in 0..rng.random_range(1..3) {
-            let at = rng.random_range(12..sent.len()); // After the head
-            match rng.random_range(0..3) {
-                0 => sent[at] = rng.random(),
-                1 => sent.insert(at, rng.random()),
-                _ => _ = sent.remove(at),
-            }
-        }
-        let Some(asked) = Question::parse(&sent) else { continue };
-        match Lookup::new(&asked) {
-            Ok(Lookup::AddrsOf(name)) => {
-                lookups += 1;
-                assert!(name.eq_ignore_ascii_case(asked.name.trim_end_matches('.')), "{asked:?}: {name:?}");
-                assert!(!name.ends_with(".onion") && !name.contains(&format!("{onion}.onion")), "{name:?}");
-                assert!(name.bytes().all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c)), "{name:?}");
-            }
-            Ok(Lookup::NameOf(addr)) => assert!(asked.kind == PTR && check_addr(addr).is_ok(), "{asked:?}: {addr}"),
-            Err(_) => {}
-        }
-        let mut answer = asked.answer(&answer);
-        assert!(answer.len() <= 512 && answer[2] & 0x80 != 0);
-        assert_eq!(answer[..2], sent[..2]);
-        // Without the flag of an answer, it has to be the same question.
-        answer[2] &= 0x7f;
-        let back = Question::parse(&answer).unwrap();
-        assert_eq!((back.name, back.kind, back.class), (asked.name, asked.kind, asked.class));
-    }
-    assert!(lookups > 50, "only {lookups} questions were good");
 }

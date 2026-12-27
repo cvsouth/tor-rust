@@ -10,6 +10,8 @@
 mod dns;
 mod dns_message;
 mod exits;
+#[cfg(any(test, fuzzing))]
+pub(crate) mod fuzz;
 mod host;
 mod http;
 mod refusal;
