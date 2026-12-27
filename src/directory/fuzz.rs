@@ -135,7 +135,7 @@ fn key_certificates(input: &[u8]) -> bool {
         assert_eq!(cert.authority, id(&private_key(GOOD.identity)));
         assert_eq!(cert.signing_key.digest(), id(&private_key(GOOD.signing)));
         // It is also good when it comes from the cache.
-        assert_eq!(parse_all(cert.document.as_bytes(), now(), is_authority).len(), 1, "{:?}", cert.document);
+        assert_eq!(parse_all(cert.document.as_bytes(), now(), is_authority).len(), 1);
     }
     !certs.is_empty()
 }
