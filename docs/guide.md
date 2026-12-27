@@ -39,7 +39,7 @@ gh attestation verify tor-client-linux-amd64 --repo cvsouth/tor-rust \
 Or build it yourself, with Rust 1.93 or newer and a C compiler:
 
 ```sh
-cargo install --locked --git https://github.com/cvsouth/tor-rust
+cargo install --locked --git https://github.com/cvsouth/tor-rust tor-rust
 ```
 
 ## Proxy

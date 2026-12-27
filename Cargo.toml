@@ -9,6 +9,9 @@ repository = "https://github.com/cvsouth/tor-rust"
 readme = "README.md"
 publish = false
 
+[workspace]
+members = ["fuzz"]
+
 [lib]
 name = "tor_rust"
 
@@ -69,6 +72,8 @@ tokio = { version = "1.55", features = ["test-util"] }
 unsafe_code = "deny"
 missing_docs = "warn"
 unreachable_pub = "warn"
+# cargo-fuzz sets it.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(fuzzing)'] }
 
 [lints.clippy]
 all = { level = "warn", priority = -1 }

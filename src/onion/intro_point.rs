@@ -11,7 +11,7 @@ use crate::internal::clock;
 use crate::internal::document::{Item, base64, base64_array, items};
 
 /// The most introduction points that a service has.
-const MAX: usize = 20;
+pub(super) const MAX: usize = 20;
 
 /// Types of the certificates (cert-spec).
 pub(super) const AUTH_KEY: u8 = 0x09;
@@ -97,7 +97,7 @@ fn certified_key(item: &Item<'_>, cert_type: u8, signing_key: &[u8; 32]) -> Resu
 /// Reads link specifiers as C Tor does: the first IPv4 address counts, but the last of each
 /// identity. Those of an unknown type are left out, although rend-spec has clients repeat them all
 /// in EXTEND2: a service could make its visitors send what no other client does.
-fn relay(specifiers: &[u8], ntor_key: [u8; 32]) -> Option<RelayInfo> {
+pub(super) fn relay(specifiers: &[u8], ntor_key: [u8; 32]) -> Option<RelayInfo> {
     let (mut addr, mut rsa_id, mut ed25519_id) = (None, None, None);
     let (count, mut rest) = specifiers.split_first()?;
     for _ in 0..*count {

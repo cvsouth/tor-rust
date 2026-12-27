@@ -14,13 +14,15 @@ mod attempt;
 mod builds;
 mod client;
 mod descriptor;
+#[cfg(any(test, fuzzing))]
+pub(crate) mod fuzz;
 mod intro_point;
 mod introduction;
 mod queue;
 mod service;
 mod services;
 mod stream;
-#[cfg(test)]
+#[cfg(any(test, fuzzing))]
 pub(crate) mod testing;
 #[cfg(test)]
 mod tests;

@@ -137,7 +137,7 @@ pub(crate) fn base64_array<const N: usize>(text: &str) -> Option<[u8; N]> {
     base64(text)?.try_into().ok()
 }
 
-#[cfg(test)]
+#[cfg(any(test, fuzzing))]
 pub(crate) mod testing {
     use data_encoding::BASE64;
 

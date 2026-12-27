@@ -1,7 +1,7 @@
 //! A Tor client. See the [guide](https://github.com/cvsouth/tor-rust/blob/main/docs/guide.md).
 
-// Some of it is only for the program.
-#![cfg_attr(not(feature = "client"), allow(dead_code, unused_imports))]
+// Some of it is only for the program, and the fuzzer does not need all that tests need.
+#![cfg_attr(any(fuzzing, not(feature = "client")), allow(dead_code, unused_imports))]
 
 pub mod bridge;
 mod cell;
@@ -13,6 +13,9 @@ pub mod client;
 pub mod descriptor;
 pub mod directory;
 mod error;
+#[doc(hidden)]
+#[cfg(any(test, fuzzing))]
+pub mod fuzzing;
 mod internal;
 pub mod link;
 mod ntor;

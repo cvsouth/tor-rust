@@ -2,7 +2,7 @@
 # was withdrawn or is not maintained any more.
 
 [licenses]
-allow = ["Apache-2.0", "BSD-3-Clause", "ISC", "MIT", "Unicode-3.0"]
+allow = ["Apache-2.0", "BSD-3-Clause", "ISC", "MIT", "NCSA", "Unicode-3.0"]
 
 [bans]
 # Different crates can need different versions of the same one.

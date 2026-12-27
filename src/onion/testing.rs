@@ -15,6 +15,7 @@ use super::service::testing::BlindedKey;
 use super::*;
 use crate::circuit::{ServiceKeys, link_specifiers};
 use crate::descriptor::RelayInfo;
+use crate::descriptor::testing::ed25519_key;
 use crate::directory::Consensus;
 use crate::internal::clock;
 use crate::internal::document::items;
@@ -50,7 +51,7 @@ pub(crate) struct Introduced {
 }
 
 /// Without this secret, clients cannot read the descriptor of a service that has `clients`.
-const COOKIE: [u8; 16] = [7; 16];
+pub(super) const COOKIE: [u8; 16] = [7; 16];
 
 impl TestService {
     /// Returns a service with these introduction points, which has not existed before.
@@ -62,6 +63,11 @@ impl TestService {
             intro_points: relays.into_iter().map(TestIntroPoint::new).collect(),
             clients: Vec::new(),
         }
+    }
+
+    /// Gives it keys that depend on a number.
+    pub(super) fn set_keys(&mut self, number: u8) {
+        (self.identity, self.signing) = (ed25519_key(number), ed25519_key(number + 1));
     }
 
     pub(crate) fn address(&self) -> String {
@@ -100,21 +106,25 @@ impl TestService {
 
     /// Returns all of the descriptor other than the signature.
     pub(super) fn outer_layer(&self, consensus: &Consensus, first: &str) -> String {
-        let service = self.service(consensus);
+        let (cert, revision) = (self.cert(consensus), self.revision);
+        let message = self.encrypt(&self.service(consensus), &[], FIRST, first);
+        format!(
+            "hs-descriptor 3\ndescriptor-lifetime 180\ndescriptor-signing-key-cert\n{cert}\
+             revision-counter {revision}\nsuperencrypted\n{message}"
+        )
+    }
+
+    /// Returns the certificate for the key that signs the descriptor.
+    pub(super) fn cert(&self, consensus: &Consensus) -> String {
         let cert = build(
             DESCRIPTOR_SIGNING,
             1,
             self.signing.verifying_key().as_bytes(),
             clock::now() + 54.hours(),
-            &[(4, 0, &service.blinded_key)],
+            &[(4, 0, &self.service(consensus).blinded_key)],
             &BlindedKey::new(&self.identity, consensus),
         );
-        let (cert, revision) = (object("ED25519 CERT", &cert), self.revision);
-        let message = self.encrypt(&service, &[], FIRST, first);
-        format!(
-            "hs-descriptor 3\ndescriptor-lifetime 180\ndescriptor-signing-key-cert\n{cert}\
-             revision-counter {revision}\nsuperencrypted\n{message}"
-        )
+        object("ED25519 CERT", &cert)
     }
 
     pub(super) fn sign(&self, text: &str) -> String {
@@ -122,7 +132,7 @@ impl TestService {
         format!("{text}signature {}\n", BASE64_NOPAD.encode(&signature.to_bytes()))
     }
 
-    fn encrypt(&self, service: &Service, cookie: &[u8], label: &str, text: &str) -> String {
+    pub(super) fn encrypt(&self, service: &Service, cookie: &[u8], label: &str, text: &str) -> String {
         let salt = rand::random();
         let keys = LayerKeys::new(service, self.revision, cookie, &salt, label);
         // C Tor and others leave out the last line break. The rest is padding.

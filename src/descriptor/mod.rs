@@ -1,6 +1,6 @@
 //! Reads the descriptors that relays and bridges publish about themselves.
 
-#[cfg(test)]
+#[cfg(any(test, fuzzing))]
 pub(crate) mod testing;
 #[cfg(test)]
 mod tests;

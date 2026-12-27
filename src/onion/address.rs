@@ -51,7 +51,7 @@ fn checksum(key: &[u8; 32]) -> [u8; 2] {
     [first, second]
 }
 
-#[cfg(test)]
+#[cfg(any(test, fuzzing))]
 pub(super) mod testing {
     use super::*;
 

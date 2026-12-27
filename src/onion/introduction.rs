@@ -143,7 +143,7 @@ fn apply_cipher(key: &[u8], text: &mut [u8]) {
 }
 
 /// The service's part of the handshake.
-#[cfg(test)]
+#[cfg(any(test, fuzzing))]
 pub(super) mod testing {
     use super::*;
 

@@ -117,7 +117,7 @@ fn request(path: &str, addr: &str, anonymous: bool, held: Option<&Held>) -> Stri
 }
 
 /// Reads a response of at most `max` bytes, without its encoding.
-async fn read_response(stream: &mut (impl AsyncRead + Unpin), max: usize) -> Result<Vec<u8>> {
+pub(super) async fn read_response(stream: &mut (impl AsyncRead + Unpin), max: usize) -> Result<Vec<u8>> {
     let mut headers = Vec::new();
     let end = loop {
         const END: &[u8] = b"\r\n\r\n";

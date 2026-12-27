@@ -89,7 +89,7 @@ fn take<const N: usize>(from: &mut &[u8]) -> Option<[u8; N]> {
     Some(*first)
 }
 
-#[cfg(test)]
+#[cfg(any(test, fuzzing))]
 pub(crate) mod testing {
     use ed25519_dalek::{Signature, Signer, SigningKey};
     use jiff::Timestamp;
@@ -130,7 +130,7 @@ pub(crate) mod testing {
         build(cert_type, key_type, certified, expires, &[(4, 0, signer.verifying_key().as_bytes())], signer)
     }
 
-    pub(super) fn sign(mut cert: Vec<u8>, signer: &impl Signer<Signature>) -> Vec<u8> {
+    pub(crate) fn sign(mut cert: Vec<u8>, signer: &impl Signer<Signature>) -> Vec<u8> {
         cert.extend(signer.sign(&cert).to_bytes());
         cert
     }

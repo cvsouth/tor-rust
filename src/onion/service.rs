@@ -118,7 +118,7 @@ fn relay_index(ed25519_id: &[u8; 32], shared_random: &[u8; 32], period: Period) 
     hash(&[b"node-idx", ed25519_id, shared_random, &period.number.to_be_bytes(), &period.length.to_be_bytes()])
 }
 
-#[cfg(test)]
+#[cfg(any(test, fuzzing))]
 pub(super) mod testing {
     use curve25519_dalek::scalar::clamp_integer;
     use curve25519_dalek::{EdwardsPoint, Scalar};
